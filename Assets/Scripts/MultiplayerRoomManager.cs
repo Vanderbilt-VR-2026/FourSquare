@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Fusion;
+using Fusion.Photon.Realtime;
 using Fusion.Sockets;
 using Photon.Voice.Fusion;
 using UnityEngine;
@@ -114,21 +115,48 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
 
     private async Task<bool> StartRoom(string roomCode, bool createRoom, bool quickStartSolo)
     {
+        if (isStartingRoom)
+        {
+            Debug.LogWarning("A room connection is already in progress.", this);
+            return false;
+        }
+
+        isStartingRoom = true;
+
+        if (runner != null)
+        {
+            if (!runner.IsRunning)
+            {
+                await CleanupStaleRunner();
+            }
+            else
+            {
+                Debug.LogWarning("Already connected to a room.", this);
+                isStartingRoom = false;
+                return false;
+            }
+        }
+
+        await CleanupOldFusionState();
+
         if (runner != null)
         {
             Debug.LogWarning("Already connected to a room.", this);
+            isStartingRoom = false;
             return false;
         }
 
         if (string.IsNullOrWhiteSpace(roomCode))
         {
             Debug.LogError("Fusion room code cannot be empty.", this);
+            isStartingRoom = false;
             return false;
         }
 
         roomCode = roomCode.Trim().ToUpperInvariant();
         soloQuickStart = quickStartSolo;
         GameObject runnerObject = new GameObject("FourSquare NetworkRunner");
+        NetworkRunner startingRunner = null;
         isStartingRoom = true;
 
         try
@@ -137,29 +165,9 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
             DisableEditorXRIfRequested();
 #endif
             runner = runnerObject.AddComponent<NetworkRunner>();
-            runner.ProvideInput = true;
-            runner.AddCallbacks(this);
-            // Photon Voice integration.
-            // Attach voice to the same GameObject as NetworkRunner
-            // before starting the Fusion multiplayer session.
-            // Photon Voice integration
-            FusionVoiceClient voiceClient =
-                runnerObject.AddComponent<FusionVoiceClient>();
-            
-            voiceClient.UseFusionAppSettings = true;
-
-            // Register Photon Voice for Fusion callbacks.
-            // Prevent duplicate registration if the component
-            // is already registered elsewhere.
-            runner.RemoveCallbacks(voiceClient);
-            runner.AddCallbacks(voiceClient);
-            
-            Debug.Log(
-                "[FourSquare Voice] FusionVoiceClient registered. " +
-                "with NetworkRunner callbacks.",
-                voiceClient
-            );
-
+            startingRunner = runner;
+            startingRunner.ProvideInput = true;
+            startingRunner.AddCallbacks(this);
             // Existing Fusion scene and object management
             INetworkSceneManager sceneManager =
                 runnerObject.AddComponent<NetworkSceneManagerDefault>();
@@ -175,7 +183,18 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
                     LoadSceneMode.Single);
             }
 
-            StartGameResult result = await runner.StartGame(new StartGameArgs
+            if (!PhotonAppSettings.TryGetGlobal(out PhotonAppSettings photonAppSettings) ||
+                photonAppSettings == null ||
+                photonAppSettings.AppSettings == null)
+            {
+                Debug.LogError(
+                    "Fusion PhotonAppSettings could not be loaded. Configure a Fusion App ID in Photon/Fusion/Resources/PhotonAppSettings.asset.",
+                    this);
+                await CleanupFailedConnection(runnerObject, startingRunner);
+                return false;
+            }
+
+            StartGameResult result = await startingRunner.StartGame(new StartGameArgs
             {
                 GameMode = GameMode.Shared,
                 SessionName = roomCode,
@@ -183,18 +202,24 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
                 EnableClientSessionCreation = createRoom,
                 Scene = initialScene,
                 SceneManager = sceneManager,
-                ObjectProvider = objectProvider
+                ObjectProvider = objectProvider,
+                CustomPhotonAppSettings = photonAppSettings.AppSettings
             });
 
             if (!result.Ok)
             {
                 Debug.LogError(
                     $"Could not {(createRoom ? "create" : "join")} Fusion Shared Mode session " +
-                    $"'{roomCode}': {result.ShutdownReason}",
+                    $"'{roomCode}': {result.ShutdownReason}\n" +
+                    $"ErrorMessage: {result.ErrorMessage}\n" +
+                    $"StackTrace: {result.StackTrace}",
                     this);
-                await CleanupFailedConnection(runnerObject);
+                await CleanupFailedConnection(runnerObject, startingRunner);
                 return false;
             }
+
+            if (runner != startingRunner && startingRunner.IsRunning)
+                runner = startingRunner;
 
             CurrentRoomCode = roomCode;
             isLoadingCity = false;
@@ -210,7 +235,7 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
 
             Debug.Log(
                 $"Connected to Fusion Shared Mode session '{roomCode}' as " +
-                $"{(runner.IsSharedModeMasterClient ? "Master Client" : "Client")}.",
+                $"{(startingRunner.IsSharedModeMasterClient ? "Master Client" : "Client")}.",
                 this);
 
             TryStartCityTransition();
@@ -219,7 +244,7 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
         catch (Exception exception)
         {
             Debug.LogException(exception, this);
-            await CleanupFailedConnection(runnerObject);
+            await CleanupFailedConnection(runnerObject, startingRunner);
             return false;
         }
     }
@@ -270,10 +295,15 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
     }
 #endif
 
-    private async Task CleanupFailedConnection(GameObject runnerObject)
+    private async Task CleanupFailedConnection(
+        GameObject runnerObject,
+        NetworkRunner failedRunnerOverride = null)
     {
-        NetworkRunner failedRunner = runner;
-        runner = null;
+        NetworkRunner failedRunner = failedRunnerOverride != null
+            ? failedRunnerOverride
+            : runner;
+        if (runner == failedRunner)
+            runner = null;
         CurrentRoomCode = null;
         soloQuickStart = false;
 
@@ -334,18 +364,30 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
     {
         NetworkRunner runnerToShutdown = runner;
         if (runnerToShutdown == null)
+        {
+            isStartingRoom = false;
+            isLoadingCity = false;
+            isLoadingEndScene = false;
+            CurrentRoomCode = null;
+            soloQuickStart = false;
             return;
+        }
 
         runner = null;
         CurrentRoomCode = null;
         soloQuickStart = false;
         isLoadingCity = false;
         isLoadingEndScene = false;
+        isStartingRoom = false;
 
         try
         {
             if (runnerToShutdown.IsRunning)
                 await runnerToShutdown.Shutdown();
+        }
+        catch (Exception exception)
+        {
+            Debug.LogWarning($"Runner shutdown failed: {exception.Message}", this);
         }
         finally
         {
@@ -355,6 +397,79 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
         }
 
         Debug.Log("Left Fusion session.");
+    }
+
+    private async Task CleanupStaleRunner()
+    {
+        NetworkRunner staleRunner = runner;
+        runner = null;
+        CurrentRoomCode = null;
+        isLoadingCity = false;
+        isLoadingEndScene = false;
+
+        if (staleRunner == null)
+            return;
+
+        staleRunner.RemoveCallbacks(this);
+        if (staleRunner.IsRunning)
+        {
+            try
+            {
+                await staleRunner.Shutdown();
+            }
+            catch (Exception exception)
+            {
+                Debug.LogWarning($"Stale runner shutdown failed: {exception.Message}", this);
+            }
+        }
+
+        if (staleRunner != null)
+            Destroy(staleRunner.gameObject);
+    }
+
+    private async Task CleanupOldFusionState()
+    {
+        FourSquareFusionSession fusionSession = FourSquareFusionSession.Instance;
+        if (fusionSession != null)
+        {
+            await fusionSession.DisconnectAsync();
+        }
+
+        if (runner != null)
+        {
+            await LeaveRoom();
+        }
+
+        NetworkRunner[] existingRunners =
+            FindObjectsByType<NetworkRunner>(FindObjectsSortMode.None);
+        foreach (NetworkRunner existingRunner in existingRunners)
+        {
+            if (existingRunner == null)
+                continue;
+
+            existingRunner.RemoveCallbacks(this);
+            if (existingRunner.IsRunning)
+            {
+                try
+                {
+                    await existingRunner.Shutdown();
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogWarning(
+                        $"Could not shut down stale Fusion runner: {exception.Message}",
+                        this);
+                }
+            }
+
+            if (existingRunner != null)
+                Destroy(existingRunner.gameObject);
+        }
+
+        runner = null;
+        CurrentRoomCode = null;
+        isLoadingCity = false;
+        isLoadingEndScene = false;
     }
 
     private void OnDestroy()
@@ -419,6 +534,8 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
         CurrentRoomCode = null;
         soloQuickStart = false;
         isLoadingCity = false;
+        isLoadingEndScene = false;
+        isStartingRoom = false;
         FourSquareFusionSession.Instance?.OnSessionShutdown();
         Debug.LogWarning($"Fusion session shut down: {shutdownReason}.", this);
     }
