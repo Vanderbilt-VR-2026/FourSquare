@@ -24,6 +24,8 @@ public sealed class FoursquareGameManager : MonoBehaviour
     private readonly List<FourSquarePlayer> rankingSnapshot = new List<FourSquarePlayer>();
     private FoursquareGameState currentState = FoursquareGameState.WaitingToStart;
     private SquareRole lastBouncedRole = SquareRole.Spectator;
+    // Unlike the per-square bounce count, this survives crossing into another square.
+    private SquareRole lastGroundBounceRole = SquareRole.Spectator;
     private SquareRole lastPlayerRole = SquareRole.King;
     private int bounceCount;
     private int lastTrackedSquareIndex = -1;
@@ -146,20 +148,21 @@ public sealed class FoursquareGameManager : MonoBehaviour
             return;
         }
 
-        lastTrackedSquareIndex = (int)role - 1;
-        if (lastBouncedRole == role)
+        lastTrackedSquareIndex = FoursquareCourt.GetSquareIndexForRole(role);
+        if (lastGroundBounceRole == SquareRole.Spectator)
         {
-            bounceCount++;
-        }
-        else
-        {
+            // The first bounce after a hit decides who must return the ball.
+            lastGroundBounceRole = role;
             lastBouncedRole = role;
             bounceCount = 1;
+            return;
         }
 
-        if (bounceCount > 1)
+        // Any further bounce means the receiver in the first-bounced square failed to return it.
+        bounceCount++;
         {
-            int squareIndex = (int)role - 1;
+            int squareIndex = FoursquareCourt.GetSquareIndexForRole(lastGroundBounceRole);
+            role = lastGroundBounceRole;
             string squareName = GetSquareName(squareIndex);
             if (TryGetPlayerInSquare(squareIndex, role, out FourSquarePlayer player, out SquareRole playerRole))
             {
@@ -169,11 +172,11 @@ public sealed class FoursquareGameManager : MonoBehaviour
                 Debug.Log(
                     $"[FourSquare] Player {playerName}/{player.playerId} in {squareName} " +
                     "got eliminated due to a double bounce!");
-                EliminateForFault(playerRole, "The ball bounced twice in the same square.");
+                EliminateForFault(playerRole, "The ball bounced again before the receiving player returned it.");
             }
             else
             {
-                HandleEmptySquareDoubleBounce(squareName);
+                HandleEmptySquareFault(squareName);
             }
         }
     }
@@ -189,7 +192,8 @@ public sealed class FoursquareGameManager : MonoBehaviour
             return;
         }
 
-        if (lastTrackedSquareIndex >= 0 && lastTrackedSquareIndex != squareIndex)
+        if (lastGroundBounceRole == SquareRole.Spectator &&
+            lastTrackedSquareIndex >= 0 && lastTrackedSquareIndex != squareIndex)
         {
             lastBouncedRole = SquareRole.Spectator;
             bounceCount = 0;
@@ -226,7 +230,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
             return false;
         }
 
-        SquareRole targetRole = (SquareRole)(targetSquareIndex + 1);
+        SquareRole targetRole = FoursquareCourt.GetRoleForSquare(targetSquareIndex);
         if (targetRole == hitterRole)
         {
             EliminateForFault(hitterRole, "The player hit the ball into their own square.");
@@ -235,6 +239,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
 
         lastPlayerRole = hitterRole;
         lastBouncedRole = SquareRole.Spectator;
+        lastGroundBounceRole = SquareRole.Spectator;
         bounceCount = 0;
         lastTrackedSquareIndex = -1;
         return true;
@@ -276,10 +281,17 @@ public sealed class FoursquareGameManager : MonoBehaviour
         if (currentState != FoursquareGameState.Playing || !HasGameplayAuthority)
             return;
 
-        SquareRole responsibleRole = IsActiveRole(lastPlayerRole)
-            ? lastPlayerRole
-            : lastBouncedRole;
-        EliminateForFault(responsibleRole, "The ball left the court.");
+        if (lastGroundBounceRole != SquareRole.Spectator)
+        {
+            int squareIndex = FoursquareCourt.GetSquareIndexForRole(lastGroundBounceRole);
+            if (TryGetPlayerInSquare(squareIndex, lastGroundBounceRole, out _, out SquareRole playerRole))
+                EliminateForFault(playerRole, "The ball left the court after bouncing in their square.");
+            else
+                HandleEmptySquareFault(GetSquareName(squareIndex));
+            return;
+        }
+
+        EliminateForFault(lastPlayerRole, "The ball left the court before bouncing.");
     }
 
     public void ApplyNetworkState(int stateValue)
@@ -299,6 +311,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
     public void ResetRuleState()
     {
         lastBouncedRole = SquareRole.Spectator;
+        lastGroundBounceRole = SquareRole.Spectator;
         lastPlayerRole = SquareRole.King;
         bounceCount = 0;
         lastTrackedSquareIndex = -1;
@@ -346,7 +359,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
         }
     }
 
-    private void HandleEmptySquareDoubleBounce(string squareName)
+    private void HandleEmptySquareFault(string squareName)
     {
         if (Time.frameCount == lastEliminationFrame || !HasGameplayAuthority)
             return;

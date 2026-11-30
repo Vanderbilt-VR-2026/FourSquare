@@ -80,11 +80,18 @@ public sealed class FoursquareCourt : MonoBehaviour
         return true;
     }
 
+    // Square_1 (index 0) is the King's square and Square_4 (index 3) is the Peasant's,
+    // matching the order of squareSpawnPoints, so roles run opposite to square indices.
     public static SquareRole GetRoleForSquare(int squareIndex)
     {
         return squareIndex >= 0 && squareIndex < SquareCount
-            ? (SquareRole)(squareIndex + 1)
+            ? (SquareRole)(SquareCount - squareIndex)
             : SquareRole.Spectator;
+    }
+
+    public static int GetSquareIndexForRole(SquareRole role)
+    {
+        return SquareCount - (int)role;
     }
 
     public Transform GetSpawnPoint(SquareRole role)
