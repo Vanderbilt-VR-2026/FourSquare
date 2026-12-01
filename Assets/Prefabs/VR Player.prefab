@@ -137,6 +137,14 @@ MonoBehaviour:
   - {fileID: 4297574636729099772}
   - {fileID: 3697404328519084993}
   showLocalAvatar: 0
+  lobbyTitleFont: {fileID: 11400000, guid: d919a96f81b082a4b89371c400f677b0, type: 2}
+  lobbyTitleMaterial: {fileID: 5407932522666933960, guid: d919a96f81b082a4b89371c400f677b0, type: 2}
+  lobbyBodyFont: {fileID: 11400000, guid: 158ab0f4d9b5be34e8e3b73dc056fff4, type: 2}
+  lobbyBodyMaterial: {fileID: -2315512078268270560, guid: 158ab0f4d9b5be34e8e3b73dc056fff4, type: 2}
+  lobbyEmphasisFont: {fileID: 11400000, guid: bb382aec6a82c8c489b5b07f9f89fe7b, type: 2}
+  lobbyEmphasisMaterial: {fileID: -951403701367431418, guid: bb382aec6a82c8c489b5b07f9f89fe7b, type: 2}
+  lobbyPanelSprite: {fileID: 21300000, guid: 449392ad90cb7fa42a9081894ee1970e, type: 3}
+  lobbyPanelOutlineSprite: {fileID: 21300000, guid: f1c36b648369dc54cb1559836278a461, type: 3}
   _NetworkRootPosition: {x: 0, y: 0, z: 0}
   _NetworkRootRotation: {x: 0, y: 0, z: 0, w: 0}
   _NetworkHeadPosition: {x: 0, y: 0, z: 0}

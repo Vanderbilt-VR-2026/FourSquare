@@ -14,10 +14,10 @@ public static class CityGameplaySetup
     {
         Scene scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
         GameObject court = GameObject.Find("Game Court");
-        GameObject joinZone = GameObject.Find("Join Zone Area");
-        if (court == null || joinZone == null)
+        GameObject courtSetup = GameObject.Find("Court Setup");
+        if (court == null || courtSetup == null)
         {
-            throw new InvalidOperationException("City scene is missing Game Court or Join Zone Area.");
+            throw new InvalidOperationException("City scene is missing Game Court or Court Setup.");
         }
 
         Transform courtTransform = court.transform;
@@ -36,31 +36,11 @@ public static class CityGameplaySetup
         boundsCollider.size = new Vector3(courtBounds.size.x, 4f, courtBounds.size.z);
         boundsCollider.isTrigger = true;
 
-        Transform exitPoint = GetOrCreateChild(courtTransform, "Court Exit Point");
-        Vector3 joinLocalPosition = courtTransform.InverseTransformPoint(joinZone.transform.position);
-        Vector3 boundsLocalCenter = boundsTransform.localPosition;
-        Vector3 halfSize = boundsCollider.size * 0.5f;
-        float distanceToMinX = Mathf.Abs(joinLocalPosition.x - (boundsLocalCenter.x - halfSize.x));
-        float distanceToMaxX = Mathf.Abs(joinLocalPosition.x - (boundsLocalCenter.x + halfSize.x));
-        float distanceToMinZ = Mathf.Abs(joinLocalPosition.z - (boundsLocalCenter.z - halfSize.z));
-        float distanceToMaxZ = Mathf.Abs(joinLocalPosition.z - (boundsLocalCenter.z + halfSize.z));
-        float nearestEdge = Mathf.Min(distanceToMinX, distanceToMaxX, distanceToMinZ, distanceToMaxZ);
-        Vector3 exitLocalPosition = new Vector3(centerX, floorY, centerZ);
-        if (nearestEdge == distanceToMinX) exitLocalPosition.x = boundsLocalCenter.x - halfSize.x - 1f;
-        else if (nearestEdge == distanceToMaxX) exitLocalPosition.x = boundsLocalCenter.x + halfSize.x + 1f;
-        else if (nearestEdge == distanceToMinZ) exitLocalPosition.z = boundsLocalCenter.z - halfSize.z - 1f;
-        else exitLocalPosition.z = boundsLocalCenter.z + halfSize.z + 1f;
-        exitPoint.localPosition = exitLocalPosition;
-        exitPoint.localRotation = Quaternion.identity;
-        exitPoint.localScale = Vector3.one;
-
-        PlayerJoinCourt joinCourt = joinZone.GetComponent<PlayerJoinCourt>();
-        if (joinCourt == null) joinCourt = joinZone.AddComponent<PlayerJoinCourt>();
+        PlayerJoinCourt joinCourt = courtSetup.GetComponent<PlayerJoinCourt>();
+        if (joinCourt == null) joinCourt = courtSetup.AddComponent<PlayerJoinCourt>();
         SerializedObject joinSerialized = new SerializedObject(joinCourt);
         joinSerialized.FindProperty("courtBounds").objectReferenceValue = boundsCollider;
-        joinSerialized.FindProperty("exitPoint").objectReferenceValue = exitPoint;
         joinSerialized.FindProperty("minimumPlayersToStart").intValue = 1;
-        joinSerialized.FindProperty("maximumPlayers").intValue = 4;
         joinSerialized.ApplyModifiedPropertiesWithoutUndo();
 
         for (int squareId = 1; squareId <= 4; squareId++)
@@ -102,7 +82,7 @@ public static class CityGameplaySetup
 
         EditorSceneManager.MarkSceneDirty(scene);
         EditorSceneManager.SaveScene(scene);
-        Debug.Log("City gameplay setup completed: manager, ball spawn, bounds, join references, square IDs, and line faults.");
+        Debug.Log("City gameplay setup completed: manager, ball spawn, court bounds, square IDs, and line faults.");
     }
 
     private static Bounds CalculateCourtBounds(Transform courtTransform)

@@ -403,15 +403,27 @@ public class GameStateManager : MonoBehaviour
 
     public bool TryAssignLateJoinRole(FourSquareFusionPlayer joiningPlayer, out SquareRole assignedRole)
     {
+        return TryAssignLateJoinRole(joiningPlayer, null, out assignedRole);
+    }
+
+    public bool TryAssignLateJoinRole(
+        FourSquareFusionPlayer joiningPlayer,
+        ISet<SquareRole> reservedRoles,
+        out SquareRole assignedRole)
+    {
         assignedRole = SquareRole.Spectator;
-        if (!hasGameStarted || joiningPlayer == null) return false;
+        if (!hasGameStarted || joiningPlayer == null ||
+            joiningPlayer.PlayerRole != SquareRole.Spectator)
+        {
+            return false;
+        }
 
         FourSquareFusionPlayer[] connectedPlayers =
             UnityEngine.Object.FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
         for (int roleValue = (int)SquareRole.King; roleValue >= (int)SquareRole.Peasant; roleValue--)
         {
             SquareRole availableRole = (SquareRole)roleValue;
-            bool occupied = false;
+            bool occupied = reservedRoles != null && reservedRoles.Contains(availableRole);
             foreach (FourSquareFusionPlayer player in connectedPlayers)
             {
                 if (player != null && player != joiningPlayer && player.PlayerRole == availableRole)
@@ -510,8 +522,6 @@ public class GameStateManager : MonoBehaviour
             currentBallCarrier = null;
             lastTouchedByPlayerRole = SquareRole.King;
             lastSquareHit = SquareRole.Spectator;
-            PlayerJoinCourt.OnGameStarted();
-            PlayerJoinCourt.RefreshJoinZoneAuras();
 
             Debug.Log($"[FourSquare] Game started. Players in ranking: {playerList.Count}.", this);
             FourSquareFusionPlayer[] rankedPlayers =
@@ -542,7 +552,6 @@ public class GameStateManager : MonoBehaviour
         currentBallCarrier = null;
         lastTouchedByPlayerRole = SquareRole.Spectator;
         lastSquareHit = SquareRole.Spectator;
-        PlayerJoinCourt.RefreshJoinZoneAuras();
     }
 
     public void ApplyNetworkBallOut(SquareRole responsibleRole)

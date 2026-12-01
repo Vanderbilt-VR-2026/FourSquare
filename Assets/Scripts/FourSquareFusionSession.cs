@@ -348,8 +348,7 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
         if (callbackRunner != runner) return;
 
         GameStateManager.Instance?.UnregisterNetworkPlayer(player);
-        PlayerJoinCourt.OnNetworkPlayerLeft(player);
-        PlayerJoinCourt.RefreshJoinZoneAuras();
+        FoursquareGameManager.Instance?.RemoveQueuedPlayer(player);
     }
 
     public void OnShutdown(NetworkRunner callbackRunner, ShutdownReason shutdownReason)
@@ -364,8 +363,6 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
     public void OnSessionShutdown()
     {
         GameStateManager.Instance?.ClearNetworkPlayers();
-        PlayerJoinCourt.OnNetworkSessionShutdown();
-        PlayerJoinCourt.RefreshJoinZoneAuras();
     }
 
     public void OnObjectExitAOI(NetworkRunner callbackRunner, NetworkObject obj, PlayerRef player) { }

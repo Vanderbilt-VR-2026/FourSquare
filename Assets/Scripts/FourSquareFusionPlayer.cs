@@ -1,4 +1,6 @@
+using System.Collections;
 using Fusion;
+using TMPro;
 using UnityEngine;
 using Unity.XR.CoreUtils;
 #if UNITY_EDITOR
@@ -17,6 +19,16 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     [Header("Remote Rig")]
     [SerializeField] private Renderer[] avatarRenderers;
     [SerializeField] private bool showLocalAvatar;
+
+    [Header("Lobby UI Style")]
+    [SerializeField] private TMP_FontAsset lobbyTitleFont;
+    [SerializeField] private Material lobbyTitleMaterial;
+    [SerializeField] private TMP_FontAsset lobbyBodyFont;
+    [SerializeField] private Material lobbyBodyMaterial;
+    [SerializeField] private TMP_FontAsset lobbyEmphasisFont;
+    [SerializeField] private Material lobbyEmphasisMaterial;
+    [SerializeField] private Sprite lobbyPanelSprite;
+    [SerializeField] private Sprite lobbyPanelOutlineSprite;
 
     [Networked] public Vector3 NetworkRootPosition { get; set; }
     [Networked] public Quaternion NetworkRootRotation { get; set; }
@@ -65,6 +77,8 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     private Renderer squareHeadRenderer;
     private Material squareHeadMaterial;
     private int lastAppliedRole = int.MinValue;
+    private bool cityLobbyDisplayInitializationStarted;
+    private bool cityLobbyDisplayCreated;
     private bool HasLocalAuthority =>
         Object != null
         && Object.IsValid
@@ -153,8 +167,11 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         }
 
         ConfigureRigForAuthority();
-        if (HasLocalAuthority)
-            CreateCityLobbyDisplay();
+        if (HasLocalAuthority && !cityLobbyDisplayInitializationStarted)
+        {
+            cityLobbyDisplayInitializationStarted = true;
+            StartCoroutine(InitializeCityLobbyDisplayWhenReady());
+        }
         GameStateManager.Instance?.RegisterNetworkPlayer(this);
     }
 
@@ -239,6 +256,12 @@ public class FourSquareFusionPlayer : NetworkBehaviour
             return;
         }
 
+        if (Runner == null || !Runner.IsSharedModeMasterClient)
+        {
+            Debug.LogWarning("Only the Shared Mode Master Client can request the game to start.", this);
+            return;
+        }
+
         RPC_RequestGameStart();
     }
 
@@ -282,9 +305,11 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     }
 
     [Rpc(RpcSources.All, RpcTargets.All)]
-    public void RPC_RequestGameStart()
+    public void RPC_RequestGameStart(RpcInfo info = default)
     {
-        if (Runner != null && Runner.IsSharedModeMasterClient)
+        if (Runner != null &&
+            Runner.IsSharedModeMasterClient &&
+            info.Source == Runner.LocalPlayer)
         {
             GameStateManager.Instance?.StartGameAsAuthority(Runner);
         }
@@ -356,6 +381,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         {
             squareHeadRenderer.enabled = !isLocal;
         }
+
     }
 
     private void Update()
@@ -369,19 +395,106 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         }
     }
 
-    private void CreateCityLobbyDisplay()
+    private IEnumerator InitializeCityLobbyDisplayWhenReady()
     {
-        if (head == null)
+        float deadline = Time.realtimeSinceStartup + 10f;
+        float cameraReadySince = -1f;
+        while (Time.realtimeSinceStartup < deadline)
         {
-            Debug.LogError(
-                "Cannot show City lobby status because the local XR head transform is not assigned.",
-                this);
-            return;
+            if (Object == null || !Object.IsValid || !HasLocalAuthority)
+                yield break;
+
+            RefreshRigReferences();
+            if (head != null && rigCamera != null && rigCamera.gameObject.activeInHierarchy)
+            {
+                if (!rigCamera.enabled)
+                    rigCamera.enabled = true;
+
+                if (rigCamera.isActiveAndEnabled)
+                {
+                    if (cameraReadySince < 0f)
+                        cameraReadySince = Time.realtimeSinceStartup;
+
+                    if (Time.realtimeSinceStartup - cameraReadySince >= 0.1f &&
+                        CreateCityLobbyDisplay())
+                    {
+                        yield break;
+                    }
+                }
+                else
+                {
+                    cameraReadySince = -1f;
+                }
+            }
+            else
+            {
+                cameraReadySince = -1f;
+            }
+
+            yield return null;
         }
+
+        Debug.LogError(
+            $"Could not initialize the City lobby display within 10 seconds. " +
+            $"XR Origin={xrOrigin != null}, head={head != null}, camera={rigCamera != null}, " +
+            $"camera active={rigCamera != null && rigCamera.isActiveAndEnabled}.",
+            this);
+    }
+
+    private void RefreshRigReferences()
+    {
+        if (xrOrigin == null)
+            xrOrigin = GetComponent<XROrigin>();
+
+        Camera originCamera = null;
+        if (xrOrigin != null)
+        {
+            originCamera = xrOrigin.Camera;
+            if (originCamera == null)
+                originCamera = xrOrigin.GetComponentInChildren<Camera>(true);
+        }
+
+        if (head == null && originCamera != null)
+            head = originCamera.transform;
+
+        if (rigCamera == null && head != null)
+            rigCamera = head.GetComponent<Camera>();
+
+        if (rigCamera == null)
+            rigCamera = originCamera;
+
+        if (rigCamera == null)
+            rigCamera = GetComponentInChildren<Camera>(true);
+    }
+
+    private bool CreateCityLobbyDisplay()
+    {
+        if (cityLobbyDisplayCreated)
+            return true;
 
         GameObject displayObject = new GameObject("City Lobby Status");
         CityLobbyDisplay display = displayObject.AddComponent<CityLobbyDisplay>();
-        display.Initialize(head, rigCamera);
+        display.Initialize(
+            head,
+            rigCamera,
+            lobbyTitleFont,
+            lobbyTitleMaterial,
+            lobbyBodyFont,
+            lobbyBodyMaterial,
+            lobbyEmphasisFont,
+            lobbyEmphasisMaterial,
+            lobbyPanelSprite,
+            lobbyPanelOutlineSprite,
+            this);
+
+        if (!display.isActiveAndEnabled)
+        {
+            Destroy(displayObject);
+            return false;
+        }
+
+        cityLobbyDisplayCreated = true;
+        return true;
     }
 
     private static bool HasXRTracking()
