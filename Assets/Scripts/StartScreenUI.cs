@@ -225,11 +225,12 @@ public class StartScreenUI : MonoBehaviour
         loadingDotCount = (loadingDotCount + 1) % 4;
         string dots = new string('.', loadingDotCount);
 
+        // Animate the button text, not the separate status label.
         if (createRoomButton != null && !createRoomButton.interactable)
-            SetButtonLabel(createRoomButtonText, createRoomButtonLabel + dots);
+            SetButtonLabel(createRoomButtonText, "CREATING ROOM" + dots);
 
         if (joinRoomConfirmButton != null && !joinRoomConfirmButton.interactable)
-            SetButtonLabel(joinRoomConfirmButtonText, joinRoomConfirmButtonLabel + dots);
+            SetButtonLabel(joinRoomConfirmButtonText, "JOINING" + dots);
     }
 
     private void CacheButtonLabels()
@@ -288,7 +289,13 @@ public class StartScreenUI : MonoBehaviour
         isConnecting = true;
         loadingAnimationTimer = 0f;
         loadingDotCount = 0;
-        SetConnectionStatus(target, message, normalStatusColor);
+
+        // Loading is shown on the relevant button. Reserve status text for errors.
+        SetConnectionStatus(target, string.Empty, normalStatusColor);
+        if (target == FeedbackTarget.Create)
+            SetButtonLabel(createRoomButtonText, "CREATING ROOM...");
+        else
+            SetButtonLabel(joinRoomConfirmButtonText, "JOINING...");
     }
 
     private void EndConnectionFeedback()
@@ -410,7 +417,7 @@ public class StartScreenUI : MonoBehaviour
             if (success)
             {
                 Debug.Log("Room created: " + code);
-                SetConnectionStatus(FeedbackTarget.Create, "Room created! Code: " + code, successStatusColor);
+                // Successful room creation proceeds through the existing lobby flow.
             }
             else
             {
@@ -535,7 +542,7 @@ public class StartScreenUI : MonoBehaviour
             if (success)
             {
                 Debug.Log("Successfully joined room: " + code);
-                SetConnectionStatus(FeedbackTarget.Join, "Joined room successfully!", successStatusColor);
+                // Successful joining proceeds through the existing lobby flow.
             }
             else
             {
