@@ -67,7 +67,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 992349184629936267}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 017c5e3933235514c9520e1dace2a4b2, type: 3}
   m_Name: 
@@ -161,9 +161,17 @@ MonoBehaviour:
   leftHand: {fileID: 687757885639206756}
   rightHand: {fileID: 9134842610072369237}
   avatarRenderers:
-  - {fileID: 0}
-  - {fileID: 0}
+  - {fileID: 4297574636729099772}
+  - {fileID: 3697404328519084993}
   showLocalAvatar: 1
+  lobbyTitleFont: {fileID: 11400000, guid: d919a96f81b082a4b89371c400f677b0, type: 2}
+  lobbyTitleMaterial: {fileID: 5407932522666933960, guid: d919a96f81b082a4b89371c400f677b0, type: 2}
+  lobbyBodyFont: {fileID: 11400000, guid: 158ab0f4d9b5be34e8e3b73dc056fff4, type: 2}
+  lobbyBodyMaterial: {fileID: -2315512078268270560, guid: 158ab0f4d9b5be34e8e3b73dc056fff4, type: 2}
+  lobbyEmphasisFont: {fileID: 11400000, guid: bb382aec6a82c8c489b5b07f9f89fe7b, type: 2}
+  lobbyEmphasisMaterial: {fileID: -951403701367431418, guid: bb382aec6a82c8c489b5b07f9f89fe7b, type: 2}
+  lobbyPanelSprite: {fileID: 21300000, guid: 449392ad90cb7fa42a9081894ee1970e, type: 3}
+  lobbyPanelOutlineSprite: {fileID: 21300000, guid: f1c36b648369dc54cb1559836278a461, type: 3}
   headVisualMaterial: {fileID: 2100000, guid: 7a11c5c58b1f4ad8b32e72eac3d8f901, type: 2}
   stickmanTransform: {fileID: 78742514300378218}
   ikLeftHandTarget: {fileID: 6699786381531832581}
@@ -256,7 +264,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1094145138487326133}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: c2fadf230d1919748a9aa21d40f74619, type: 3}
   m_Name: 
@@ -381,7 +389,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 2293859493816063479}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: c2fadf230d1919748a9aa21d40f74619, type: 3}
   m_Name: 
@@ -491,7 +499,7 @@ Transform:
   m_GameObject: {fileID: 2564747234580309914}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 1.1176, z: 0}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -681,7 +689,7 @@ MonoBehaviour:
   reliableMode: 0
   encrypt: 0
   transmitEnabled: 1
-  samplingRate: 24000
+  samplingRate: 48000
   frameDuration: 40000
   bitrate: 30000
   sourceType: 0
@@ -980,7 +988,7 @@ MonoBehaviour:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 6962823918482226959}
-  m_Enabled: 1
+  m_Enabled: 0
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: c2fadf230d1919748a9aa21d40f74619, type: 3}
   m_Name: 

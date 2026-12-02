@@ -50636,7 +50636,7 @@ Transform:
   m_GameObject: {fileID: 580323500}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0.0020703773, z: 0, w: 0.99999785}
-  m_LocalPosition: {x: -1.4, y: 1.04, z: 1.1}
+  m_LocalPosition: {x: -1.4, y: 0.03, z: 1.1}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -82008,7 +82008,7 @@ GameObject:
   - component: {fileID: 904440703}
   - component: {fileID: 904440702}
   m_Layer: 0
-  m_Name: Join Zone Area
+  m_Name: Court Setup
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -82047,14 +82047,16 @@ MonoBehaviour:
   - {fileID: 1475596676}
   - {fileID: 927862965}
   courtBounds: {fileID: 677163922}
-  exitPoint: {fileID: 1525908581}
-  popupDistance: 1.25
   minimumPlayersToStart: 1
-  maximumPlayers: 4
-  leaderboardHeightOffset: 8
-  ballDropHeight: 1.5
-  ballForwardOffset: 0.75
-  exitHoldDuration: 2
+  leaderboardHeightOffset: 5.5
+  leaderboardTitleFont: {fileID: 11400000, guid: d919a96f81b082a4b89371c400f677b0, type: 2}
+  leaderboardTitleMaterial: {fileID: 5407932522666933960, guid: d919a96f81b082a4b89371c400f677b0, type: 2}
+  leaderboardBodyFont: {fileID: 11400000, guid: 158ab0f4d9b5be34e8e3b73dc056fff4, type: 2}
+  leaderboardBodyMaterial: {fileID: -2315512078268270560, guid: 158ab0f4d9b5be34e8e3b73dc056fff4, type: 2}
+  leaderboardEmphasisFont: {fileID: 11400000, guid: bb382aec6a82c8c489b5b07f9f89fe7b, type: 2}
+  leaderboardEmphasisMaterial: {fileID: -951403701367431418, guid: bb382aec6a82c8c489b5b07f9f89fe7b, type: 2}
+  leaderboardPanelSprite: {fileID: 21300000, guid: 449392ad90cb7fa42a9081894ee1970e, type: 3}
+  leaderboardPanelOutlineSprite: {fileID: 21300000, guid: f1c36b648369dc54cb1559836278a461, type: 3}
 --- !u!54 &904440703
 Rigidbody:
   m_ObjectHideFlags: 0
@@ -82097,9 +82099,9 @@ MeshCollider:
     serializedVersion: 2
     m_Bits: 0
   m_LayerOverridePriority: 0
-  m_IsTrigger: 1
+  m_IsTrigger: 0
   m_ProvidesContacts: 0
-  m_Enabled: 1
+  m_Enabled: 0
   serializedVersion: 5
   m_Convex: 1
   m_CookingOptions: 30
@@ -82119,7 +82121,7 @@ MeshRenderer:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 904440700}
-  m_Enabled: 1
+  m_Enabled: 0
   m_CastShadows: 1
   m_ReceiveShadows: 1
   m_DynamicOccludee: 1
@@ -105201,7 +105203,8 @@ MonoBehaviour:
   - {fileID: 1475596676}
   - {fileID: 927862965}
   kingServePoint: {fileID: 0}
-  kingServeForwardOffset: 0.75
+  kingServeForwardOffset: 0.35
+  kingServeHeightOffset: 1.15
   kingServeHeadHeightOffset: -0.2
   kingServeFallbackHeightOffset: 1.1
   kingServeBoundaryInset: 0.35
@@ -137861,10 +137864,8 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1443982757}
-  - component: {fileID: 1443982756}
   - component: {fileID: 1443982758}
   - component: {fileID: 1443982755}
-  - component: {fileID: 1443982754}
   - component: {fileID: 1443982753}
   - component: {fileID: 1443982762}
   - component: {fileID: 1443982761}
@@ -137899,8 +137900,8 @@ Rigidbody:
     m_Bits: 0
   m_ImplicitCom: 1
   m_ImplicitTensor: 1
-  m_UseGravity: 1
-  m_IsKinematic: 0
+  m_UseGravity: 0
+  m_IsKinematic: 1
   m_Interpolate: 0
   m_Constraints: 0
   m_CollisionDetection: 0
@@ -137910,7 +137911,7 @@ MeshRenderer:
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1443982751}
+  m_GameObject: {fileID: 9143982751001}
   m_Enabled: 1
   m_CastShadows: 1
   m_ReceiveShadows: 1
@@ -137980,7 +137981,7 @@ MeshFilter:
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1443982751}
+  m_GameObject: {fileID: 9143982751001}
   m_Mesh: {fileID: 10207, guid: 0000000000000000e000000000000000, type: 0}
 --- !u!4 &1443982757
 Transform:
@@ -137994,8 +137995,42 @@ Transform:
   m_LocalPosition: {x: -1.28, y: 2.03, z: 39.38}
   m_LocalScale: {x: 0.45, y: 0.45, z: 0.45}
   m_ConstrainProportionsScale: 1
-  m_Children: []
+  m_Children:
+  - {fileID: 9143982751002}
   m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &9143982751001
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 9143982751002}
+  - component: {fileID: 1443982756}
+  - component: {fileID: 1443982754}
+  m_Layer: 0
+  m_Name: BallVisual
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &9143982751002
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 9143982751001}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 1
+  m_Children: []
+  m_Father: {fileID: 1443982757}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!135 &1443982758
 SphereCollider:
@@ -138052,6 +138087,7 @@ MonoBehaviour:
   physicalCollider: {fileID: 1443982755}
   networkTransform: {fileID: 1443982761}
   foursquareBall: {fileID: 0}
+  ballVisual: {fileID: 9143982751002}
   ballAudioSource: {fileID: 0}
   ballHitClip: {fileID: 0}
   ballBounceClip: {fileID: 0}
@@ -138060,6 +138096,23 @@ MonoBehaviour:
   ballSpawnPoint: {fileID: 0}
   fallbackDropPosition: {x: -1.28, y: 2.03, z: 39.38}
   autoResetYThreshold: -4
+  preServeNudgeRadius: 0.5
+  preServeNudgeSpeed: 2.5
+  preServeFloorClearance: 0.02
+  preServeNudgeRequestInterval: 0.05
+  impactCompressionScale: 0.84
+  impactPerpendicularScale: 1.12
+  impactDeformDuration: 0.15
+  serveZoneMaterial: {fileID: 2100000, guid: 6b52de1b6ec54675b9912f69fb147bb8, type: 2}
+  serveZoneIdleColor: {r: 1, g: 1, b: 1, a: 0.8}
+  serveZoneActiveColor: {r: 1, g: 0.08, b: 0.08, a: 0.9}
+  serveZoneVisualHeight: 0.03
+  serveZoneIdleRotationSpeed: 14
+  serveZoneNudgeRotationSpeed: 24
+  serveZoneIdlePulseAmplitude: 0.02
+  serveZoneNudgePulseAmplitude: 0.04
+  serveZoneIdlePulseFrequency: 0.8
+  serveZoneNudgePulseFrequency: 1.25
   preServeBobHeight: 0.12
   preServeBobFrequency: 1.5
   outOfBoundsRespawnDelay: 3
