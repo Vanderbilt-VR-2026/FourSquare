@@ -14,9 +14,14 @@ public class StartScreenUI : MonoBehaviour
     [SerializeField] private Button joinRoomBackButton;
     [SerializeField] private Button joinRoomConfirmButton;
 
+    [Header("Tutorial Buttons")]
+    [SerializeField] private Button howToPlayButton;
+    [SerializeField] private Button howToPlayBackButton;
+
     [Header("Panels")]
     [SerializeField] private GameObject startScreenPanel;
     [SerializeField] private GameObject joinRoomPanel;
+    [SerializeField] private GameObject howToPlayPanel;
 
     [Header("VR Menu Placement")]
     [SerializeField] private Transform playerCamera;
@@ -176,6 +181,12 @@ public class StartScreenUI : MonoBehaviour
 
         if (joinRoomConfirmButton != null)
             joinRoomConfirmButton.onClick.AddListener(OnJoinRoomConfirmed);
+
+        if (howToPlayButton != null)
+            howToPlayButton.onClick.AddListener(OnHowToPlayClicked);
+
+        if (howToPlayBackButton != null)
+            howToPlayBackButton.onClick.AddListener(OnHowToPlayBackClicked);
     }
 
     private void OnDisable()
@@ -194,6 +205,12 @@ public class StartScreenUI : MonoBehaviour
 
         if (joinRoomConfirmButton != null)
             joinRoomConfirmButton.onClick.RemoveListener(OnJoinRoomConfirmed);
+
+        if (howToPlayButton != null)
+            howToPlayButton.onClick.RemoveListener(OnHowToPlayClicked);
+
+        if (howToPlayBackButton != null)
+            howToPlayBackButton.onClick.RemoveListener(OnHowToPlayBackClicked);
     }
 
     private void Update()
@@ -274,6 +291,9 @@ public class StartScreenUI : MonoBehaviour
 
         if (joinRoomPanel != null)
             joinRoomPanel.SetActive(false);
+
+        if (howToPlayPanel != null)
+            howToPlayPanel.SetActive(false);
     }
 
     private void ShowStartScreen()
@@ -516,6 +536,29 @@ public class StartScreenUI : MonoBehaviour
             if (joinRoomConfirmButton != null)
                 joinRoomConfirmButton.interactable = true;
         }
+    }
+
+    private void OnHowToPlayClicked()
+    {
+        if (isConnecting)
+            return;
+
+        SetAllPanelsInactive();
+        if (howToPlayPanel != null)
+            howToPlayPanel.SetActive(true);
+        else
+        {
+            Debug.LogWarning("HowToPlayPanel is not assigned in StartScreenUI.", this);
+            ShowStartScreen();
+        }
+    }
+
+    private void OnHowToPlayBackClicked()
+    {
+        if (isConnecting)
+            return;
+
+        ShowStartScreen();
     }
 
     private void OnBackClicked()
