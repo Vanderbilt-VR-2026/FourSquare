@@ -279,6 +279,7 @@ MonoBehaviour:
   physicalCollider: {fileID: 7396366840077207631}
   networkTransform: {fileID: 2019485720194857201}
   foursquareBall: {fileID: 0}
+  ballVisual: {fileID: 3989726373372790981}
   ballAudioSource: {fileID: 8252802612926192540}
   ballHitClip: {fileID: 8300000, guid: 32b98a34476654bb8b5f2c0acd5f92b1, type: 3}
   ballBounceClip: {fileID: 8300000, guid: 231fc67c1780c4ed88af943a6bb0b2dc, type: 3}
@@ -291,7 +292,9 @@ MonoBehaviour:
   preServeNudgeSpeed: 2.5
   preServeFloorClearance: 0.02
   preServeNudgeRequestInterval: 0.05
-  ballHitParticleMaterial: {fileID: 2100000, guid: 1e1dcf0302604d149bf021c6690d9e64, type: 2}
+  impactCompressionScale: 0.84
+  impactPerpendicularScale: 1.12
+  impactDeformDuration: 0.15
   serveZoneMaterial: {fileID: 2100000, guid: 6b52de1b6ec54675b9912f69fb147bb8, type: 2}
   serveZoneIdleColor: {r: 1, g: 1, b: 1, a: 0.8}
   serveZoneActiveColor: {r: 1, g: 0.08, b: 0.08, a: 0.9}

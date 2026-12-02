@@ -137723,10 +137723,8 @@ GameObject:
   serializedVersion: 6
   m_Component:
   - component: {fileID: 1443982757}
-  - component: {fileID: 1443982756}
   - component: {fileID: 1443982758}
   - component: {fileID: 1443982755}
-  - component: {fileID: 1443982754}
   - component: {fileID: 1443982753}
   - component: {fileID: 1443982762}
   - component: {fileID: 1443982761}
@@ -137772,7 +137770,7 @@ MeshRenderer:
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1443982751}
+  m_GameObject: {fileID: 9143982751001}
   m_Enabled: 1
   m_CastShadows: 1
   m_ReceiveShadows: 1
@@ -137842,7 +137840,7 @@ MeshFilter:
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1443982751}
+  m_GameObject: {fileID: 9143982751001}
   m_Mesh: {fileID: 10207, guid: 0000000000000000e000000000000000, type: 0}
 --- !u!4 &1443982757
 Transform:
@@ -137856,8 +137854,42 @@ Transform:
   m_LocalPosition: {x: -1.28, y: 2.03, z: 39.38}
   m_LocalScale: {x: 0.45, y: 0.45, z: 0.45}
   m_ConstrainProportionsScale: 1
-  m_Children: []
+  m_Children:
+  - {fileID: 9143982751002}
   m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &9143982751001
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 9143982751002}
+  - component: {fileID: 1443982756}
+  - component: {fileID: 1443982754}
+  m_Layer: 0
+  m_Name: BallVisual
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &9143982751002
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 9143982751001}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 1
+  m_Children: []
+  m_Father: {fileID: 1443982757}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!135 &1443982758
 SphereCollider:
@@ -137914,6 +137946,7 @@ MonoBehaviour:
   physicalCollider: {fileID: 1443982755}
   networkTransform: {fileID: 1443982761}
   foursquareBall: {fileID: 0}
+  ballVisual: {fileID: 9143982751002}
   ballAudioSource: {fileID: 0}
   ballHitClip: {fileID: 0}
   ballBounceClip: {fileID: 0}
@@ -137926,7 +137959,9 @@ MonoBehaviour:
   preServeNudgeSpeed: 2.5
   preServeFloorClearance: 0.02
   preServeNudgeRequestInterval: 0.05
-  ballHitParticleMaterial: {fileID: 2100000, guid: 1e1dcf0302604d149bf021c6690d9e64, type: 2}
+  impactCompressionScale: 0.84
+  impactPerpendicularScale: 1.12
+  impactDeformDuration: 0.15
   serveZoneMaterial: {fileID: 2100000, guid: 6b52de1b6ec54675b9912f69fb147bb8, type: 2}
   serveZoneIdleColor: {r: 1, g: 1, b: 1, a: 0.8}
   serveZoneActiveColor: {r: 1, g: 0.08, b: 0.08, a: 0.9}

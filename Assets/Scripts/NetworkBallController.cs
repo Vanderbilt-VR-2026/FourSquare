@@ -31,6 +31,7 @@ public class NetworkBallController : NetworkBehaviour
     [SerializeField] private SphereCollider physicalCollider;
     [SerializeField] private NetworkTransform networkTransform;
     [SerializeField] private FoursquareBall foursquareBall;
+    [SerializeField] private Transform ballVisual;
 
     [Header("Ball Audio")]
     [SerializeField] private AudioSource ballAudioSource;
@@ -48,8 +49,10 @@ public class NetworkBallController : NetworkBehaviour
     [SerializeField, Min(0f)] private float preServeFloorClearance = 0.02f;
     [SerializeField, Min(0.01f)] private float preServeNudgeRequestInterval = 0.05f;
 
-    [Header("Ball Hit Splash")]
-    [SerializeField] private Material ballHitParticleMaterial;
+    [Header("Ball Hit Triangle Effect")]
+    [SerializeField, Range(0.75f, 0.95f)] private float impactCompressionScale = 0.84f;
+    [SerializeField, Range(1f, 1.2f)] private float impactPerpendicularScale = 1.12f;
+    [SerializeField, Min(0.01f)] private float impactDeformDuration = 0.15f;
 
     [Header("Serve Zone Visual")]
     [SerializeField] private Material serveZoneMaterial;
@@ -98,7 +101,23 @@ public class NetworkBallController : NetworkBehaviour
     private MeshRenderer serveZoneRenderer;
     private Mesh serveZoneMesh;
     private Material serveZoneRuntimeMaterial;
-    private Texture2D ballHitParticleTexture;
+    private GameObject hitTriangleVisual;
+    private MeshFilter hitTriangleMeshFilter;
+    private MeshRenderer hitTriangleRenderer;
+    private Mesh hitTriangleMesh;
+    private Material hitTriangleRuntimeMaterial;
+    private Vector3[] hitTriangleVertices;
+    private Vector3 hitTriangleCenter;
+    private float hitTriangleStartRadius;
+    private float hitTriangleElapsed;
+    private bool isHitTriangleAnimating;
+    private Vector3 ballVisualRestScale;
+    private Quaternion ballVisualRestRotation;
+    private Vector3 ballVisualImpactStartScale;
+    private Quaternion ballVisualImpactStartRotation;
+    private float ballVisualImpactElapsed;
+    private bool isBallVisualDeforming;
+    private bool hasBallVisualRestPose;
     private Camera serveZoneViewerCamera;
     private FourSquareFusionPlayer localServeZonePlayer;
     private float nextLocalServeZonePlayerSearchTime;
@@ -141,7 +160,7 @@ public class NetworkBallController : NetworkBehaviour
         new Dictionary<BallHandMarker, float>();
     private readonly Dictionary<SquareRole, float> lastAuthoritativeHitTimes =
         new Dictionary<SquareRole, float>();
-    private readonly HashSet<BallHandMarker> handsWithHitSplash =
+    private readonly HashSet<BallHandMarker> handsWithTriangleHitEffect =
         new HashSet<BallHandMarker>();
 
     public bool HasGameplayAuthority =>
@@ -270,6 +289,28 @@ public class NetworkBallController : NetworkBehaviour
             networkTransform = GetComponent<NetworkTransform>();
         if (foursquareBall == null)
             foursquareBall = GetComponent<FoursquareBall>();
+        if (ballVisual == null)
+        {
+            Transform visualChild = transform.Find("BallVisual");
+            if (visualChild == null)
+            {
+                MeshRenderer childRenderer = GetComponentInChildren<MeshRenderer>(true);
+                if (childRenderer != null && childRenderer.transform != transform)
+                    visualChild = childRenderer.transform;
+            }
+
+            ballVisual = visualChild;
+        }
+        if (ballVisual != null)
+        {
+            ballVisualRestScale = ballVisual.localScale;
+            ballVisualRestRotation = ballVisual.localRotation;
+            hasBallVisualRestPose = true;
+        }
+        else
+        {
+            Debug.LogWarning("Ball impact squash requires a visual mesh child; the physics root will not be scaled.", this);
+        }
 
         if (ballAudioSource == null)
             ballAudioSource = GetComponent<AudioSource>();
@@ -277,6 +318,7 @@ public class NetworkBallController : NetworkBehaviour
         ConfigureColliders();
         FindSpawnPointReference();
         CreateServeZoneIndicator();
+        CreateHitTriangleVisual();
     }
 
     private void OnEnable()
@@ -289,7 +331,11 @@ public class NetworkBallController : NetworkBehaviour
     {
         if (Instance == this)
             Instance = null;
-        handsWithHitSplash.Clear();
+        handsWithTriangleHitEffect.Clear();
+        if (hitTriangleVisual != null)
+            hitTriangleVisual.SetActive(false);
+        isHitTriangleAnimating = false;
+        ResetBallVisualDeform();
         if (serveZoneVisual != null)
             serveZoneVisual.SetActive(false);
     }
@@ -304,8 +350,12 @@ public class NetworkBallController : NetworkBehaviour
             Destroy(serveZoneMesh);
         if (serveZoneRuntimeMaterial != null)
             Destroy(serveZoneRuntimeMaterial);
-        if (ballHitParticleTexture != null)
-            Destroy(ballHitParticleTexture);
+        if (hitTriangleVisual != null)
+            Destroy(hitTriangleVisual);
+        if (hitTriangleMesh != null)
+            Destroy(hitTriangleMesh);
+        if (hitTriangleRuntimeMaterial != null)
+            Destroy(hitTriangleRuntimeMaterial);
     }
 
     public override void Spawned()
@@ -411,6 +461,11 @@ public class NetworkBallController : NetworkBehaviour
     private const int ServeZoneDotCount = 40;
     private const float FallbackServeHeightOffset = 1.15f;
     private const float PreServeNudgeFeedbackTimeout = 0.18f;
+    private const int HitTriangleCount = 12;
+    private const float HitTriangleDuration = 0.32f;
+    private const float HitTriangleExpansionDistance = 0.14f;
+    private const float HitTriangleLength = 0.065f;
+    private const float HitTriangleWidth = 0.055f;
 
     private void CreateServeZoneIndicator()
     {
@@ -458,6 +513,137 @@ public class NetworkBallController : NetworkBehaviour
             $"Serve-zone indicator created: shader={shader.name}, layer={serveZoneVisual.layer}, " +
             $"radius={preServeNudgeRadius:0.00}m, meshVertices={serveZoneMesh.vertexCount}.",
             this);
+    }
+
+    private void CreateHitTriangleVisual()
+    {
+        if (serveZoneRuntimeMaterial == null)
+        {
+            Debug.LogError(
+                "Could not create the ball-hit triangle effect because the serve-zone material is unavailable.",
+                this);
+            return;
+        }
+
+        hitTriangleRuntimeMaterial = new Material(serveZoneRuntimeMaterial)
+        {
+            name = "Runtime Ball Hit Triangles"
+        };
+        ConfigureServeZoneMaterial(hitTriangleRuntimeMaterial);
+        if (hitTriangleRuntimeMaterial.HasProperty("_BaseMap"))
+            hitTriangleRuntimeMaterial.SetTexture("_BaseMap", Texture2D.whiteTexture);
+        if (hitTriangleRuntimeMaterial.HasProperty("_MainTex"))
+            hitTriangleRuntimeMaterial.SetTexture("_MainTex", Texture2D.whiteTexture);
+        SetHitTriangleAlpha(1f);
+
+        hitTriangleVisual = new GameObject("Ball Hit Triangle Ring");
+        hitTriangleVisual.layer = gameObject.layer;
+        hitTriangleVisual.transform.localScale = Vector3.one;
+        hitTriangleMeshFilter = hitTriangleVisual.AddComponent<MeshFilter>();
+        hitTriangleRenderer = hitTriangleVisual.AddComponent<MeshRenderer>();
+        hitTriangleRenderer.sharedMaterial = hitTriangleRuntimeMaterial;
+        hitTriangleRenderer.shadowCastingMode = ShadowCastingMode.Off;
+        hitTriangleRenderer.receiveShadows = false;
+        hitTriangleRenderer.allowOcclusionWhenDynamic = false;
+        hitTriangleRenderer.sortingOrder = 30;
+        hitTriangleRenderer.enabled = true;
+
+        hitTriangleMesh = new Mesh { name = "Reusable Ball Hit Triangle Ring" };
+        hitTriangleMesh.MarkDynamic();
+        hitTriangleVertices = new Vector3[HitTriangleCount * 3];
+        hitTriangleMesh.vertices = hitTriangleVertices;
+        int[] triangles = new int[HitTriangleCount * 3];
+        for (int i = 0; i < HitTriangleCount; i++)
+        {
+            int vertex = i * 3;
+            triangles[vertex] = vertex;
+            triangles[vertex + 1] = vertex + 1;
+            triangles[vertex + 2] = vertex + 2;
+        }
+
+        hitTriangleMesh.triangles = triangles;
+        hitTriangleMeshFilter.sharedMesh = hitTriangleMesh;
+        UpdateHitTriangleMesh(GetBallRadius() + HitTriangleLength * 0.5f);
+        hitTriangleMesh.RecalculateNormals();
+        hitTriangleVisual.SetActive(false);
+        Debug.Log(
+            $"Initialized reusable ball-hit triangle effect: triangles={HitTriangleCount}, " +
+            $"rendererEnabled={hitTriangleRenderer.enabled}, layer={hitTriangleVisual.layer}.",
+            this);
+    }
+
+    private void UpdateHitTriangleMesh(float radius)
+    {
+        float halfLength = HitTriangleLength * 0.5f;
+        float halfWidth = HitTriangleWidth * 0.5f;
+        for (int i = 0; i < HitTriangleCount; i++)
+        {
+            float angle = 2f * Mathf.PI * i / HitTriangleCount;
+            Vector3 radial = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f);
+            Vector3 tangent = new Vector3(-Mathf.Sin(angle), Mathf.Cos(angle), 0f);
+            Vector3 apex = radial * (radius - halfLength);
+            Vector3 baseCenter = radial * (radius + halfLength);
+            int vertex = i * 3;
+            hitTriangleVertices[vertex] = apex;
+            hitTriangleVertices[vertex + 1] = baseCenter - tangent * halfWidth;
+            hitTriangleVertices[vertex + 2] = baseCenter + tangent * halfWidth;
+        }
+
+        hitTriangleMesh.vertices = hitTriangleVertices;
+        hitTriangleMesh.RecalculateBounds();
+    }
+
+    private void PlayHitTriangleAnimation(Vector3 ballCenter)
+    {
+        if (hitTriangleVisual == null)
+            return;
+
+        hitTriangleCenter = ballCenter;
+        hitTriangleStartRadius = GetBallRadius() + HitTriangleLength * 0.5f;
+        hitTriangleElapsed = 0f;
+        isHitTriangleAnimating = true;
+        hitTriangleVisual.transform.SetPositionAndRotation(
+            hitTriangleCenter,
+            GetServeZoneFacingRotation(hitTriangleCenter));
+        UpdateHitTriangleMesh(hitTriangleStartRadius);
+        hitTriangleVisual.SetActive(true);
+        SetHitTriangleAlpha(1f);
+        Debug.Log($"[BallHitTriangle] Animation started at ball center {ballCenter}.", this);
+    }
+
+    private void UpdateHitTriangleAnimation()
+    {
+        if (!isHitTriangleAnimating || hitTriangleVisual == null)
+            return;
+
+        hitTriangleElapsed += Time.deltaTime;
+        float progress = Mathf.Clamp01(hitTriangleElapsed / HitTriangleDuration);
+        float easedExpansion = 1f - Mathf.Pow(1f - progress, 3f);
+        float radius = hitTriangleStartRadius + HitTriangleExpansionDistance * easedExpansion;
+        hitTriangleVisual.transform.SetPositionAndRotation(
+            hitTriangleCenter,
+            GetServeZoneFacingRotation(hitTriangleCenter));
+        UpdateHitTriangleMesh(radius);
+        SetHitTriangleAlpha(1f - Mathf.SmoothStep(0f, 1f, progress));
+
+        if (progress >= 1f)
+        {
+            isHitTriangleAnimating = false;
+            hitTriangleVisual.SetActive(false);
+            SetHitTriangleAlpha(1f);
+        }
+    }
+
+    private void SetHitTriangleAlpha(float alpha)
+    {
+        if (hitTriangleRuntimeMaterial == null)
+            return;
+
+        Color color = new Color(1f, 1f, 1f, alpha);
+        if (hitTriangleRuntimeMaterial.HasProperty("_BaseColor"))
+            hitTriangleRuntimeMaterial.SetColor("_BaseColor", color);
+        if (hitTriangleRuntimeMaterial.HasProperty("_Color"))
+            hitTriangleRuntimeMaterial.SetColor("_Color", color);
     }
 
     private Mesh CreateServeZoneMesh()
@@ -852,10 +1038,13 @@ public class NetworkBallController : NetworkBehaviour
     private void LateUpdate()
     {
         UpdateServeZoneIndicator();
+        UpdateHitTriangleAnimation();
     }
 
     private void Update()
     {
+        UpdateBallVisualDeform();
+
         if (HasGameplayAuthority && IsPreServeNudgeActive &&
             Time.time - lastPreServeNudgeTime > PreServeNudgeFeedbackTimeout)
         {
@@ -1181,7 +1370,7 @@ public class NetworkBallController : NetworkBehaviour
     {
         BallHandMarker hand = other.GetComponentInParent<BallHandMarker>();
         if (hand != null)
-            handsWithHitSplash.Remove(hand);
+            handsWithTriangleHitEffect.Remove(hand);
         if (hand == preServeGrabHand)
         {
             preServeGrabHand = null;
@@ -1231,7 +1420,6 @@ public class NetworkBallController : NetworkBehaviour
         if (contactNormal.sqrMagnitude < 0.0001f)
             contactNormal = Vector3.up;
         contactNormal.Normalize();
-        Vector3 hitContactPoint = transform.position + contactNormal * (GetBallRadius() + 0.005f);
         Vector3 strikeDirection;
         if (handVelHorizontal.sqrMagnitude > 0.04f)
         {
@@ -1257,7 +1445,7 @@ public class NetworkBallController : NetworkBehaviour
             ? hand.PlayerRole
             : GetLocalPlayerRole(currentSquare);
 
-        EmitHitSplashForContact(hand, hitterRole, hitContactPoint);
+        EmitTriangleHitEffectForContact(hand, hitterRole, transform.position, -contactNormal);
 
         if (lastHitTimes.TryGetValue(hand, out float lastHitTime)
             && Time.time < lastHitTime + hitCooldown)
@@ -1287,9 +1475,13 @@ public class NetworkBallController : NetworkBehaviour
     }
 
     [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
-    private void RPC_RequestHitSplash(Vector3 contactPoint, int hitterRole, RpcInfo info = default)
+    private void RPC_RequestTriangleHit(
+        Vector3 ballCenter,
+        Vector3 impactDirection,
+        int hitterRole,
+        RpcInfo info = default)
     {
-        if (!HasGameplayAuthority || !IsFinite(contactPoint))
+        if (!HasGameplayAuthority || !IsFinite(ballCenter) || !IsFinite(impactDirection))
             return;
 
         if (!System.Enum.IsDefined(typeof(SquareRole), hitterRole) ||
@@ -1300,7 +1492,7 @@ public class NetworkBallController : NetworkBehaviour
             return;
         }
 
-        ShowBallHitSplash(contactPoint);
+        ShowTriangleHitEffect(ballCenter, impactDirection);
     }
 
     [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
@@ -1329,154 +1521,96 @@ public class NetworkBallController : NetworkBehaviour
             isPhysicalHandStrike);
     }
 
-    private void EmitHitSplashForContact(
+    private void EmitTriangleHitEffectForContact(
         BallHandMarker hand,
         SquareRole hitterRole,
-        Vector3 contactPoint)
+        Vector3 ballCenter,
+        Vector3 impactDirection)
     {
-        if (!handsWithHitSplash.Add(hand))
+        if (!handsWithTriangleHitEffect.Add(hand))
             return;
 
         if (HasGameplayAuthority)
-            ShowBallHitSplash(contactPoint);
+            ShowTriangleHitEffect(ballCenter, impactDirection);
         else if (IsNetworked)
-            RPC_RequestHitSplash(contactPoint, (int)hitterRole);
+            RPC_RequestTriangleHit(ballCenter, impactDirection, (int)hitterRole);
     }
 
     [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
-    private void RPC_PlayBallHitSplash(Vector3 contactPoint)
+    private void RPC_PlayTriangleHit(Vector3 ballCenter, Vector3 impactDirection)
     {
-        if (!IsFinite(contactPoint))
+        if (!IsFinite(ballCenter) || !IsFinite(impactDirection))
             return;
 
-        CreateBallHitSplash(contactPoint);
+        ApplyBallImpactSquash(impactDirection);
+        PlayHitTriangleAnimation(ballCenter);
     }
 
-    private void ShowBallHitSplash(Vector3 contactPoint)
+    private void ShowTriangleHitEffect(Vector3 ballCenter, Vector3 impactDirection)
     {
         if (IsNetworked)
-            RPC_PlayBallHitSplash(contactPoint);
+            RPC_PlayTriangleHit(ballCenter, impactDirection);
         else
-            CreateBallHitSplash(contactPoint);
+        {
+            ApplyBallImpactSquash(impactDirection);
+            PlayHitTriangleAnimation(ballCenter);
+        }
     }
 
-    private void CreateBallHitSplash(Vector3 contactPoint)
+    private void ApplyBallImpactSquash(Vector3 impactDirection)
     {
-        if (ballHitParticleMaterial == null ||
-            ballHitParticleMaterial.shader == null ||
-            ballHitParticleMaterial.shader.name != "Universal Render Pipeline/Particles/Unlit")
-        {
-            Debug.LogError(
-                "Ball-hit splash requires the BallHitParticleUnlit material using URP/Particles/Unlit.",
-                this);
+        if (ballVisual == null || !hasBallVisualRestPose)
             return;
-        }
 
-        GameObject splashObject = new GameObject("Ball Hit Splash");
-        splashObject.transform.position = contactPoint;
+        if (impactDirection.sqrMagnitude < 0.0001f)
+            impactDirection = Vector3.up;
 
-        splashObject.SetActive(true);
-        ParticleSystem particles = splashObject.AddComponent<ParticleSystem>();
-        ParticleSystem.MainModule main = particles.main;
-        main.duration = 0.35f;
-        main.loop = false;
-        main.startLifetime = new ParticleSystem.MinMaxCurve(0.2f, 0.35f);
-        main.startSpeed = new ParticleSystem.MinMaxCurve(0.7f, 1.8f);
-        main.startSize = new ParticleSystem.MinMaxCurve(0.015f, 0.025f);
-        main.startColor = new Color(1f, 1f, 1f, 0.82f);
-        main.gravityModifier = 0.15f;
-        main.simulationSpace = ParticleSystemSimulationSpace.World;
-        main.maxParticles = 24;
-        main.stopAction = ParticleSystemStopAction.Destroy;
-
-        Gradient hitParticleFade = new Gradient();
-        hitParticleFade.SetKeys(
-            new[]
-            {
-                new GradientColorKey(Color.white, 0f),
-                new GradientColorKey(Color.white, 1f)
-            },
-            new[]
-            {
-                new GradientAlphaKey(1f, 0f),
-                new GradientAlphaKey(0f, 1f)
-            });
-        ParticleSystem.ColorOverLifetimeModule colorOverLifetime = particles.colorOverLifetime;
-        colorOverLifetime.enabled = true;
-        colorOverLifetime.color = new ParticleSystem.MinMaxGradient(hitParticleFade);
-
-        ParticleSystem.SizeOverLifetimeModule sizeOverLifetime = particles.sizeOverLifetime;
-        sizeOverLifetime.enabled = true;
-        sizeOverLifetime.size = new ParticleSystem.MinMaxCurve(
-            1f,
-            AnimationCurve.EaseInOut(0f, 1f, 1f, 0f));
-
-        ParticleSystem.EmissionModule emission = particles.emission;
-        emission.rateOverTime = 0f;
-        emission.SetBursts(new[]
-        {
-            new ParticleSystem.Burst(0f, 20)
-        });
-
-        ParticleSystem.ShapeModule shape = particles.shape;
-        shape.shapeType = ParticleSystemShapeType.Sphere;
-        shape.radius = 0.025f;
-        shape.randomDirectionAmount = 1f;
-
-        ParticleSystemRenderer particleRenderer = splashObject.GetComponent<ParticleSystemRenderer>();
-        Material particleMaterial = new Material(ballHitParticleMaterial);
-        particleMaterial.name = "Runtime White Ball Hit Splash";
-        particleMaterial.SetTexture("_BaseMap", GetBallHitParticleTexture());
-        particleMaterial.SetColor("_BaseColor", Color.white);
-        particleMaterial.SetFloat("_Surface", 1f);
-        particleMaterial.SetFloat("_Blend", 0f);
-        particleMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
-        particleMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
-        particleMaterial.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
-        particleMaterial.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
-        particleMaterial.SetFloat("_ZWrite", 0f);
-        particleMaterial.SetOverrideTag("RenderType", "Transparent");
-        particleMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
-        particleMaterial.renderQueue = (int)RenderQueue.Transparent;
-        particleRenderer.material = particleMaterial;
-        particleRenderer.renderMode = ParticleSystemRenderMode.Billboard;
-
-        particles.Play(true);
-        Destroy(particleMaterial, 2f);
+        Vector3 localImpactAxis = transform.InverseTransformDirection(impactDirection.normalized).normalized;
+        Vector3 restLocalAxis = ballVisualRestRotation * Vector3.up;
+        ballVisual.localRotation =
+            Quaternion.FromToRotation(restLocalAxis, localImpactAxis) * ballVisualRestRotation;
+        ballVisual.localScale = Vector3.Scale(
+            ballVisualRestScale,
+            new Vector3(impactPerpendicularScale, impactCompressionScale, impactPerpendicularScale));
+        ballVisualImpactStartScale = ballVisual.localScale;
+        ballVisualImpactStartRotation = ballVisual.localRotation;
+        ballVisualImpactElapsed = 0f;
+        isBallVisualDeforming = true;
     }
 
-    private Texture2D GetBallHitParticleTexture()
+    private void UpdateBallVisualDeform()
     {
-        if (ballHitParticleTexture != null)
-            return ballHitParticleTexture;
+        if (!isBallVisualDeforming || ballVisual == null)
+            return;
 
-        const int textureSize = 64;
-        Color[] pixels = new Color[textureSize * textureSize];
-        for (int y = 0; y < textureSize; y++)
+        ballVisualImpactElapsed += Time.deltaTime;
+        float progress = Mathf.Clamp01(ballVisualImpactElapsed / impactDeformDuration);
+        float easedProgress = Mathf.SmoothStep(0f, 1f, progress);
+        ballVisual.localScale = Vector3.Lerp(
+            ballVisualImpactStartScale,
+            ballVisualRestScale,
+            easedProgress);
+        ballVisual.localRotation = Quaternion.Slerp(
+            ballVisualImpactStartRotation,
+            ballVisualRestRotation,
+            easedProgress);
+
+        if (progress >= 1f)
         {
-            for (int x = 0; x < textureSize; x++)
-            {
-                float u = ((x + 0.5f) / textureSize) * 2f - 1f;
-                float v = ((y + 0.5f) / textureSize) * 2f - 1f;
-                float distance = Mathf.Sqrt(u * u + v * v);
-                float alpha = 1f - Mathf.SmoothStep(0.98f, 1f, distance);
-                pixels[y * textureSize + x] = new Color(1f, 1f, 1f, alpha);
-            }
+            ballVisual.localScale = ballVisualRestScale;
+            ballVisual.localRotation = ballVisualRestRotation;
+            isBallVisualDeforming = false;
         }
+    }
 
-        ballHitParticleTexture = new Texture2D(
-            textureSize,
-            textureSize,
-            TextureFormat.RGBA32,
-            false)
-        {
-            name = "Ball Hit Splash Soft Circle",
-            filterMode = FilterMode.Bilinear,
-            wrapMode = TextureWrapMode.Clamp
-        };
-        ballHitParticleTexture.SetPixels(pixels);
-        ballHitParticleTexture.Apply(false, true);
-        return ballHitParticleTexture;
+    private void ResetBallVisualDeform()
+    {
+        if (ballVisual == null || !hasBallVisualRestPose)
+            return;
+
+        ballVisual.localScale = ballVisualRestScale;
+        ballVisual.localRotation = ballVisualRestRotation;
+        isBallVisualDeforming = false;
     }
 
     [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
