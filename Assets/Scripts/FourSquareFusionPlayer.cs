@@ -16,8 +16,8 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     [SerializeField] private Transform rightHand;
 
     [Header("Controller Haptics")]
-    [SerializeField, Range(0f, 1f)] private float normalHitHapticAmplitude = 0.4f;
-    [SerializeField, Min(0f)] private float normalHitHapticDuration = 0.08f;
+    [SerializeField, Range(0f, 1f)] private float normalHitHapticAmplitude = 0.7f;
+    [SerializeField, Min(0f)] private float normalHitHapticDuration = 0.15f;
     [SerializeField, Range(0f, 1f)] private float outHapticAmplitude = 0.9f;
     [SerializeField, Min(0f)] private float outHapticDuration = 0.25f;
 
