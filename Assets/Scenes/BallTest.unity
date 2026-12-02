@@ -9596,6 +9596,7 @@ MonoBehaviour:
   maximumSwingSpeed: 7.5
   showVisualGridInGame: 1
   showTargetIndicator: 1
+  feedbackFont: {fileID: 12800000, guid: 65c37073e714b834c8a6aa2b211e4510, type: 3}
 --- !u!4 &2144713621
 Transform:
   m_ObjectHideFlags: 0

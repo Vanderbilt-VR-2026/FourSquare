@@ -31,6 +31,7 @@ public class CourtTargetManager : MonoBehaviour
     [Header("VR Visual Feedback")]
     [SerializeField] private bool showVisualGridInGame = false;
     [SerializeField] private bool showTargetIndicator = true;
+    [SerializeField] private Font feedbackFont;
 
     private readonly Vector3[] targetPositions = new Vector3[SquareCount * TargetsPerSquare];
     private Bounds courtBounds;
@@ -40,6 +41,7 @@ public class CourtTargetManager : MonoBehaviour
     private Renderer targetIndicatorRenderer;
     private TextMesh feedbackTextMesh;
     private float indicatorHideTime;
+    private string feedbackMessage = string.Empty;
 
     public float MinimumSwingSpeed => minimumSwingSpeed;
     public float MaximumSwingSpeed => maximumSwingSpeed;
@@ -120,6 +122,18 @@ public class CourtTargetManager : MonoBehaviour
         }
     }
 
+    private void LateUpdate()
+    {
+        Camera viewCamera = Camera.main;
+        if (feedbackTextMesh == null || viewCamera == null)
+            return;
+
+        Vector3 direction = feedbackTextMesh.transform.position - viewCamera.transform.position;
+        direction.y = 0f;
+        if (direction.sqrMagnitude > 0.0001f)
+            feedbackTextMesh.transform.rotation = Quaternion.LookRotation(direction, Vector3.up);
+    }
+
     /// <summary>
     /// Identifies which court square (0..3) contains the specified world position.
     /// </summary>
@@ -146,7 +160,6 @@ public class CourtTargetManager : MonoBehaviour
         {
             selection.isOutOfBounds = true;
             selection.failureReason = "The court has no Renderer or BoxCollider bounds.";
-            UpdateFeedbackText("OUT OF BOUNDS: No court bounds", Color.red);
             return false;
         }
 
@@ -162,7 +175,6 @@ public class CourtTargetManager : MonoBehaviour
         {
             selection.isOutOfBounds = true;
             selection.failureReason = "The strike direction has no horizontal component.";
-            UpdateFeedbackText("OUT OF BOUNDS: No horizontal direction", Color.red);
             return false;
         }
         horizontalDirection.Normalize();
@@ -172,7 +184,6 @@ public class CourtTargetManager : MonoBehaviour
         {
             selection.isOutOfBounds = true;
             selection.failureReason = $"Too weak ({swingSpeed:0.#} m/s) - failed to clear!";
-            UpdateFeedbackText($"OUT OF BOUNDS!\nToo weak ({swingSpeed:0.#} m/s)", Color.red);
             return false;
         }
 
@@ -181,7 +192,6 @@ public class CourtTargetManager : MonoBehaviour
         {
             selection.isOutOfBounds = true;
             selection.failureReason = $"Overpowered smash ({swingSpeed:0.#} m/s) - hit out of court!";
-            UpdateFeedbackText($"OUT OF BOUNDS!\nOverpowered smash ({swingSpeed:0.#} m/s)", Color.red);
             return false;
         }
 
@@ -208,7 +218,6 @@ public class CourtTargetManager : MonoBehaviour
         {
             selection.isOutOfBounds = true;
             selection.failureReason = $"Wild aim ({smallestAngle:0.#}°) - off target!";
-            UpdateFeedbackText($"OUT OF BOUNDS!\nWild aim ({smallestAngle:0.#}°)", Color.red);
             return false;
         }
 
@@ -379,19 +388,15 @@ public class CourtTargetManager : MonoBehaviour
             targetIndicatorObject.SetActive(true);
             indicatorHideTime = Time.time + 3.0f;
         }
-
-        string colName = col == 0 ? "Left" : (col == 1 ? "Mid" : "Right");
-        string rowName = row == 0 ? "Shallow" : (row == 1 ? "Mid" : "Deep");
-        int humanSquare = square + 1;
-        UpdateFeedbackText($"IN BOUNDS: Square {humanSquare} [{colName}, {rowName}]\nSpeed: {speed:0.#} m/s", Color.green);
     }
 
-    private void UpdateFeedbackText(string message, Color color)
+    public void ShowFault(string message)
     {
+        feedbackMessage = message;
         if (feedbackTextMesh != null)
         {
             feedbackTextMesh.text = message;
-            feedbackTextMesh.color = color;
+            feedbackTextMesh.color = Color.red;
         }
     }
 
@@ -494,7 +499,16 @@ public class CourtTargetManager : MonoBehaviour
         textObj.transform.rotation = Quaternion.Euler(0f, -45f, 0f);
 
         feedbackTextMesh = textObj.AddComponent<TextMesh>();
-        feedbackTextMesh.text = "Strike the ball to begin";
+        if (feedbackFont != null)
+        {
+            feedbackTextMesh.font = feedbackFont;
+            textObj.GetComponent<MeshRenderer>().sharedMaterial = feedbackFont.material;
+        }
+        else
+        {
+            Debug.LogWarning("No font is configured for the court feedback text.", this);
+        }
+        feedbackTextMesh.text = feedbackMessage;
         feedbackTextMesh.fontSize = 28;
         feedbackTextMesh.characterSize = 0.045f;
         feedbackTextMesh.anchor = TextAnchor.MiddleCenter;

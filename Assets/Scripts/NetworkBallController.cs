@@ -1060,6 +1060,10 @@ public class NetworkBallController : NetworkBehaviour
         // 1. Authoritative simulation updates (Master Client only)
         if (HasGameplayAuthority)
         {
+            if (FoursquareGameManager.Instance != null &&
+                FoursquareGameManager.Instance.IsDisplayingFault)
+                return;
+
             if (preServeActive)
             {
                 HandleKeyboardInput();
@@ -1068,6 +1072,18 @@ public class NetworkBallController : NetworkBehaviour
 
             if (transform.position.y < autoResetYThreshold)
             {
+                FoursquareGameManager manager = FoursquareGameManager.Instance;
+                if (manager != null)
+                {
+                    if (IsOutsidePlayableCourt())
+                        manager.ReportOutOfBounds();
+                    else
+                        manager.ReportMissedBall();
+
+                    if (manager.IsDisplayingFault)
+                        return;
+                }
+
                 ResetBall();
                 return;
             }
@@ -1146,6 +1162,10 @@ public class NetworkBallController : NetworkBehaviour
             return;
         }
 
+        if (FoursquareGameManager.Instance != null &&
+            FoursquareGameManager.Instance.IsDisplayingFault)
+            return;
+
         outOfBoundsTimer = 0f;
         groundSettledTimer = 0f;
         hasGroundContact = false;
@@ -1195,6 +1215,21 @@ public class NetworkBallController : NetworkBehaviour
         Physics.SyncTransforms();
         FoursquareGameManager.Instance?.PrepareForServe();
         Debug.Log($"[NetworkBallController] Ball reset to {spawnPosition}.", this);
+    }
+
+    public void PauseForFault()
+    {
+        if (!HasGameplayAuthority || ballRigidbody == null)
+            return;
+
+        preServeActive = false;
+        if (!ballRigidbody.isKinematic)
+        {
+            ballRigidbody.linearVelocity = Vector3.zero;
+            ballRigidbody.angularVelocity = Vector3.zero;
+        }
+        ballRigidbody.isKinematic = true;
+        ballRigidbody.useGravity = false;
     }
 
     private Vector3 GetSpawnPosition()
@@ -1729,6 +1764,15 @@ public class NetworkBallController : NetworkBehaviour
     }
 
     [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
+    public void RPC_NotifyFault(int faultValue)
+    {
+        if (Object != null && Object.IsValid && Object.HasStateAuthority)
+            return;
+
+        FoursquareGameManager.Instance?.ApplyNetworkFault(faultValue);
+    }
+
+    [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
     public void RPC_NotifyGamePhase(int stateValue)
     {
         if (Object != null && Object.IsValid && Object.HasStateAuthority)
@@ -2065,6 +2109,11 @@ public class NetworkBallController : NetworkBehaviour
             outOfBoundsTimer += Time.deltaTime;
             if (outOfBoundsTimer >= outOfBoundsRespawnDelay)
             {
+                FoursquareGameManager.Instance?.ReportOutOfBounds();
+                if (FoursquareGameManager.Instance != null &&
+                    FoursquareGameManager.Instance.IsDisplayingFault)
+                    return;
+
                 Debug.Log($"[NetworkBallController] Ball outside playable court for {outOfBoundsTimer:0.#}s. Respawning.", this);
                 ResetBall();
                 return;
@@ -2086,6 +2135,10 @@ public class NetworkBallController : NetworkBehaviour
             groundSettledTimer += Time.deltaTime;
             if (groundSettledTimer >= groundSettledDuration)
             {
+                if (!isOutsideCourt && FoursquareGameManager.Instance != null &&
+                    FoursquareGameManager.Instance.ReportMissedBall())
+                    return;
+
                 Debug.Log($"[NetworkBallController] Ball settled on ground for {groundSettledTimer:0.#}s. Respawning.", this);
                 ResetBall();
                 return;

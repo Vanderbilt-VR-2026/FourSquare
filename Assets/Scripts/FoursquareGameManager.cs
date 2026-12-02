@@ -12,9 +12,20 @@ public enum FoursquareGameState
     WaitingToServe
 }
 
+public enum FoursquareFault
+{
+    None,
+    OutOfBounds,
+    DoubleBounce,
+    MissedBall,
+    EarlyHit,
+    OwnSquare
+}
+
 [DisallowMultipleComponent]
 public sealed class FoursquareGameManager : MonoBehaviour
 {
+    private const float FaultDisplayDuration = 4f;
     private const float PlayerTeleportTimeout = 5f;
     private const float PlayerTeleportPollInterval = 0.1f;
 
@@ -25,6 +36,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
     [SerializeField] private FoursquareCourt court;
     [SerializeField] private FoursquareBall ball;
     [SerializeField] private NetworkBallController networkBall;
+    [SerializeField] private CourtTargetManager courtTargetManager;
 
     private readonly List<FourSquarePlayer> rankingSnapshot = new List<FourSquarePlayer>();
     private readonly List<PlayerRef> queuedPlayersForNextRound = new List<PlayerRef>();
@@ -35,11 +47,13 @@ public sealed class FoursquareGameManager : MonoBehaviour
     private int lastTrackedSquareIndex = -1;
     private int lastEliminationFrame = -1;
     private bool isPreparingNextServe;
+    private bool isDisplayingFault;
 
     public event Action<FoursquareGameState> OnStateChanged;
     public event Action<SquareRole> OnPlayerEliminated;
 
     public FoursquareGameState CurrentState => currentState;
+    public bool IsDisplayingFault => isDisplayingFault;
     public IReadOnlyList<FourSquarePlayer> Players =>
         gameStateManager != null ? gameStateManager.Players : Array.Empty<FourSquarePlayer>();
     public IReadOnlyList<FourSquarePlayer> CurrentRanking => rankingSnapshot;
@@ -217,7 +231,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
                 Debug.Log(
                     $"[FourSquare] Player {playerName}/{player.playerId} in {squareName} " +
                     "got eliminated due to a double bounce!");
-                EliminateForFault(playerRole, "The ball bounced twice in the same square.");
+                EliminateForFault(playerRole, FoursquareFault.DoubleBounce, "The ball bounced twice in the same square.");
             }
             else
             {
@@ -264,13 +278,13 @@ public sealed class FoursquareGameManager : MonoBehaviour
 
         if (lastBouncedRole != hitterRole || bounceCount != 1)
         {
-            EliminateForFault(hitterRole, "The player hit the ball before it bounced once in their square.");
+            EliminateForFault(hitterRole, FoursquareFault.EarlyHit, "The player hit the ball before it bounced once in their square.");
             return false;
         }
 
         if (targetSquareIndex < 0 || targetSquareIndex >= FoursquareCourt.SquareCount)
         {
-            if (EliminateForFault(hitterRole, "The player hit the ball out of bounds."))
+            if (EliminateForFault(hitterRole, FoursquareFault.OutOfBounds, "The player hit the ball out of bounds."))
                 networkBall?.NotifyOutOfBoundsHaptic(hitterRole);
             return false;
         }
@@ -278,7 +292,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
         SquareRole targetRole = (SquareRole)(targetSquareIndex + 1);
         if (targetRole == hitterRole)
         {
-            EliminateForFault(hitterRole, "The player hit the ball into their own square.");
+            EliminateForFault(hitterRole, FoursquareFault.OwnSquare, "The player hit the ball into their own square.");
             return false;
         }
 
@@ -328,8 +342,33 @@ public sealed class FoursquareGameManager : MonoBehaviour
         SquareRole responsibleRole = IsActiveRole(lastPlayerRole)
             ? lastPlayerRole
             : lastBouncedRole;
-        if (EliminateForFault(responsibleRole, "The ball left the court."))
+        if (EliminateForFault(responsibleRole, FoursquareFault.OutOfBounds, "The ball left the court."))
             networkBall?.NotifyOutOfBoundsHaptic(responsibleRole);
+    }
+
+    public bool ReportMissedBall()
+    {
+        if (currentState != FoursquareGameState.Playing || !HasGameplayAuthority ||
+            bounceCount != 1 || lastBouncedRole == SquareRole.Spectator)
+            return false;
+
+        int squareIndex = (int)lastBouncedRole - 1;
+        if (TryGetPlayerInSquare(squareIndex, lastBouncedRole, out _, out SquareRole playerRole))
+            return EliminateForFault(playerRole, FoursquareFault.MissedBall, "The ball was missed.");
+
+        BeginFault(FoursquareFault.MissedBall, SquareRole.Spectator, null);
+        return true;
+    }
+
+    public void ApplyNetworkFault(int faultValue)
+    {
+        if (!Enum.IsDefined(typeof(FoursquareFault), faultValue))
+        {
+            Debug.LogError($"Received invalid Four Square fault value {faultValue}.", this);
+            return;
+        }
+
+        ShowFault((FoursquareFault)faultValue);
     }
 
     public void ApplyNetworkState(int stateValue)
@@ -363,9 +402,10 @@ public sealed class FoursquareGameManager : MonoBehaviour
         court?.TeleportAllPlayersToAssignedQuadrants();
     }
 
-    private bool EliminateForFault(SquareRole role, string reason)
+    private bool EliminateForFault(SquareRole role, FoursquareFault fault, string reason)
     {
-        if (Time.frameCount == lastEliminationFrame ||
+        if (currentState != FoursquareGameState.Playing ||
+            Time.frameCount == lastEliminationFrame ||
             !HasGameplayAuthority ||
             !IsActiveRole(role) ||
             gameStateManager == null)
@@ -377,40 +417,105 @@ public sealed class FoursquareGameManager : MonoBehaviour
 
         lastEliminationFrame = Time.frameCount;
         Debug.LogWarning($"[FourSquare] RULE VIOLATION: {reason} Eliminating role {role}.", this);
-        if (!gameStateManager.EliminatePlayer(role))
-            return false;
-
-        CaptureRankingSnapshot();
-        OnPlayerEliminated?.Invoke(role);
-        SetState(FoursquareGameState.RoundOver);
-        BroadcastState(FoursquareGameState.RoundOver);
-        court?.TeleportAllPlayersToAssignedQuadrants();
-        ResetRuleState();
-        StartNextServeAfterRound();
-        if (networkBall != null)
+        string playerId = null;
+        foreach (FourSquarePlayer player in gameStateManager.Players)
         {
-            Debug.Log(
-                $"[FourSquare] Elimination complete. Remaining players were repositioned; " +
-                $"the ball is reset for the King serve at {networkBall.transform.position}.",
-                networkBall);
+            if (player != null && player.currentRole == role)
+            {
+                playerId = player.playerId;
+                break;
+            }
         }
 
+        BeginFault(fault, role, playerId);
         return true;
     }
 
     private void HandleEmptySquareDoubleBounce(string squareName)
     {
-        if (Time.frameCount == lastEliminationFrame || !HasGameplayAuthority)
+        if (currentState != FoursquareGameState.Playing ||
+            Time.frameCount == lastEliminationFrame || !HasGameplayAuthority)
             return;
 
         lastEliminationFrame = Time.frameCount;
         Debug.Log($"[FourSquare] {squareName} rank got eliminated (empty square)!");
-        CaptureRankingSnapshot();
+        BeginFault(FoursquareFault.DoubleBounce, SquareRole.Spectator, null);
+    }
+
+    private void BeginFault(FoursquareFault fault, SquareRole role, string playerId)
+    {
+        isDisplayingFault = true;
+        ShowFault(fault);
+        if (networkBall != null && networkBall.IsNetworked && networkBall.HasGameplayAuthority)
+            networkBall.RPC_NotifyFault((int)fault);
+
         SetState(FoursquareGameState.RoundOver);
         BroadcastState(FoursquareGameState.RoundOver);
+        networkBall?.PauseForFault();
+        StartCoroutine(CompleteFaultAfterDelay(role, playerId));
+    }
+
+    private IEnumerator CompleteFaultAfterDelay(SquareRole role, string playerId)
+    {
+        yield return new WaitForSecondsRealtime(FaultDisplayDuration);
+
+        if (currentState != FoursquareGameState.RoundOver || !HasGameplayAuthority)
+            yield break;
+
+        if (role != SquareRole.Spectator)
+        {
+            bool samePlayer = false;
+            foreach (FourSquarePlayer player in gameStateManager.Players)
+            {
+                if (player != null && player.currentRole == role && player.playerId == playerId)
+                {
+                    samePlayer = true;
+                    break;
+                }
+            }
+
+            if (!samePlayer)
+                Debug.LogWarning($"Cannot complete the fault: the player in {role} changed during the delay.", this);
+            else if (!gameStateManager.EliminatePlayer(role))
+                Debug.LogWarning($"Could not eliminate {role} after the fault display.", this);
+            else
+                OnPlayerEliminated?.Invoke(role);
+        }
+
+        isDisplayingFault = false;
+        ShowFault(FoursquareFault.None);
+        if (networkBall != null && networkBall.IsNetworked && networkBall.HasGameplayAuthority)
+            networkBall.RPC_NotifyFault((int)FoursquareFault.None);
+        CaptureRankingSnapshot();
         court?.TeleportAllPlayersToAssignedQuadrants();
         ResetRuleState();
         StartNextServeAfterRound();
+    }
+
+    private void ShowFault(FoursquareFault fault)
+    {
+        if (courtTargetManager == null)
+            courtTargetManager = FindFirstObjectByType<CourtTargetManager>();
+        if (courtTargetManager == null)
+        {
+            Debug.LogError("Cannot display a Four Square fault without a CourtTargetManager.", this);
+            return;
+        }
+
+        string message;
+        switch (fault)
+        {
+            case FoursquareFault.None: message = string.Empty; break;
+            case FoursquareFault.OutOfBounds: message = "OUT OF BOUNDS!"; break;
+            case FoursquareFault.DoubleBounce: message = "DOUBLE BOUNCE!"; break;
+            case FoursquareFault.MissedBall: message = "MISSED BALL!"; break;
+            case FoursquareFault.EarlyHit: message = "HIT BEFORE BOUNCE!"; break;
+            case FoursquareFault.OwnSquare: message = "HIT INTO OWN SQUARE!"; break;
+            default:
+                Debug.LogError($"Cannot display unknown Four Square fault {fault}.", this);
+                return;
+        }
+        courtTargetManager.ShowFault(message);
     }
 
     private void StartNextServeAfterRound()

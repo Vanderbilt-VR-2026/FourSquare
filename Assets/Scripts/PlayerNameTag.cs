@@ -6,7 +6,6 @@ public class PlayerNameTag : MonoBehaviour
 {
     [SerializeField] private GameObject tagPrefab;
     [SerializeField, Min(0f)] private float heightAboveHead = 0.35f;
-    [SerializeField, Min(0.1f)] private float billboardTurnSpeed = 12f;
 
     private FourSquareFusionPlayer player;
     private TMP_Text text;
@@ -54,10 +53,8 @@ public class PlayerNameTag : MonoBehaviour
         if (directionToViewer.sqrMagnitude <= 0.0001f)
             return;
 
-        Quaternion targetRotation = Quaternion.LookRotation(directionToViewer, Vector3.up);
-        float blend = 1f - Mathf.Exp(-billboardTurnSpeed * Time.deltaTime);
-        tagInstance.transform.rotation =
-            Quaternion.Slerp(tagInstance.transform.rotation, targetRotation, blend);
+        // World-space UI text faces its local -Z direction.
+        tagInstance.transform.rotation = Quaternion.LookRotation(-directionToViewer, Vector3.up);
     }
 
     private void CreateText()
