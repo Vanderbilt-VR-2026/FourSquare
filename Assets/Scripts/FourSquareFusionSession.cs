@@ -219,7 +219,7 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
         ownsRunner = false;
     }
 
-    private void SpawnLocalPlayer()
+    private async void SpawnLocalPlayer()
     {
         if (runner == null || !runner.IsRunning || playerSpawnedRunner == runner)
             return;
@@ -230,21 +230,29 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
             return;
         }
 
+        NetworkRunner spawningRunner = runner;
+        playerSpawnedRunner = spawningRunner;
         GetLocalPlayerSpawn(out Vector3 playerPosition, out Quaternion playerRotation);
-        NetworkObject spawnedPlayer =
-            runner.Spawn(playerPrefab, playerPosition, playerRotation, runner.LocalPlayer);
-        if (spawnedPlayer == null)
+
+        NetworkObject spawnedPlayer;
+        try
         {
-            Debug.LogError(
-                $"Fusion session '{runner.SessionInfo.Name}' did not return a player object from Spawn. " +
-                "Check that the VR Player prefab is in Fusion's Network Project Config prefab table.",
-                this);
+            spawnedPlayer = await spawningRunner.SpawnAsync(
+                playerPrefab, playerPosition, playerRotation, spawningRunner.LocalPlayer);
+        }
+        catch (NetworkObjectSpawnException exception)
+        {
+            if (this != null && playerSpawnedRunner == spawningRunner)
+                playerSpawnedRunner = null;
+            Debug.LogException(exception, this);
             return;
         }
 
-        playerSpawnedRunner = runner;
+        if (this == null || runner != spawningRunner || !spawningRunner.IsRunning)
+            return;
+
         Debug.Log(
-            $"Spawned local VR Player for {runner.LocalPlayer} at {playerPosition}. " +
+            $"Spawned local VR Player for {spawningRunner.LocalPlayer} at {playerPosition}. " +
             $"XR camera active: {spawnedPlayer.GetComponent<FourSquareFusionPlayer>()?.IsLocalCameraReady}.",
             spawnedPlayer);
 
