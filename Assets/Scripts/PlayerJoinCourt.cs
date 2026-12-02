@@ -1,9 +1,13 @@
+using System;
 using UnityEngine;
 using UnityEngine.UI;
 using Unity.XR.CoreUtils;
 using UnityEngine.XR;
+using Keyboard = UnityEngine.InputSystem.Keyboard;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using Fusion;
+using UnityEngine.SceneManagement;
 #if UNITY_EDITOR
 using UnityEditor;
 #endif
@@ -702,12 +706,17 @@ public class PlayerJoinCourt : MonoBehaviour
 
     private bool UpdateExitHold(PlayerSession session)
     {
-        bool gameStarted = GameStateManager.Instance != null && GameStateManager.Instance.HasGameStarted;
         InputDevice rightController = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
-        bool buttonHeld = gameStarted
-            && rightController.isValid
-            && rightController.TryGetFeatureValue(CommonUsages.secondaryButton, out bool secondaryButton)
-            && secondaryButton;
+        bool controllerButtonHeld = false;
+        if (rightController.isValid
+            && rightController.TryGetFeatureValue(CommonUsages.secondaryButton, out bool secondaryButton))
+        {
+            controllerButtonHeld = secondaryButton;
+        }
+
+        Keyboard keyboard = Keyboard.current;
+        bool keyboardButtonHeld = keyboard != null && keyboard.bKey.isPressed;
+        bool buttonHeld = controllerButtonHeld || keyboardButtonHeld;
 
         if (!buttonHeld)
         {
@@ -983,9 +992,39 @@ public class PlayerJoinCourt : MonoBehaviour
         UpdateAllPopupMessages();
         RefreshJoinZoneAuras();
 
-        if (leaveNetworkSession && FourSquareFusionSession.Instance != null)
+        if (leaveNetworkSession)
         {
-            _ = FourSquareFusionSession.Instance.DisconnectAsync();
+            _ = LeaveNetworkSessionAndLoadEndScene();
+        }
+    }
+
+    private static async Task LeaveNetworkSessionAndLoadEndScene()
+    {
+        try
+        {
+            MultiplayerRoomManager roomManager = MultiplayerRoomManager.Instance;
+            if (roomManager != null)
+            {
+                await roomManager.LeaveRoom();
+            }
+            else if (FourSquareFusionSession.Instance != null)
+            {
+                await FourSquareFusionSession.Instance.DisconnectAsync();
+            }
+
+            const string endScenePath = "Assets/Scenes/EndScene.unity";
+            int endSceneBuildIndex = SceneUtility.GetBuildIndexByScenePath(endScenePath);
+            if (endSceneBuildIndex < 0)
+            {
+                Debug.LogError($"End scene '{endScenePath}' is not enabled in Build Settings.");
+                return;
+            }
+
+            SceneManager.LoadScene(endSceneBuildIndex);
+        }
+        catch (Exception exception)
+        {
+            Debug.LogException(exception);
         }
     }
 

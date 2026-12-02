@@ -267,6 +267,13 @@ public class StartScreenUI : MonoBehaviour
         SetConnectionStatus(string.Empty);
     }
 
+    private MultiplayerRoomManager GetMultiplayerRoomManager()
+    {
+        return MultiplayerRoomManager.Instance != null
+            ? MultiplayerRoomManager.Instance
+            : multiplayerRoomManager;
+    }
+
     private void SetAllPanelsInactive()
     {
         if (startScreenPanel != null)
@@ -350,8 +357,9 @@ public class StartScreenUI : MonoBehaviour
         if (isConnecting)
             return;
 
+        MultiplayerRoomManager roomManager = GetMultiplayerRoomManager();
         if (roomCodeManager == null ||
-            multiplayerRoomManager == null)
+            roomManager == null)
         {
             Debug.LogError(
                 "RoomCodeManager or MultiplayerRoomManager is missing."
@@ -359,7 +367,7 @@ public class StartScreenUI : MonoBehaviour
             return;
         }
 
-        if (multiplayerRoomManager.IsConnected)
+        if (roomManager.IsConnected)
             return;
 
         BeginConnectionFeedback("Creating room...");
@@ -374,7 +382,7 @@ public class StartScreenUI : MonoBehaviour
                 roomCodeManager.CreateUniqueRoomCode();
 
             bool success =
-                await multiplayerRoomManager.CreateRoom(code);
+                await roomManager.CreateRoom(code);
 
             if (success)
             {
@@ -408,8 +416,8 @@ public class StartScreenUI : MonoBehaviour
         if (isConnecting)
             return;
 
-        if (multiplayerRoomManager != null &&
-            multiplayerRoomManager.IsConnected)
+        MultiplayerRoomManager roomManager = GetMultiplayerRoomManager();
+        if (roomManager != null && roomManager.IsConnected)
             return;
 
         ShowJoinRoomPanel();
@@ -444,7 +452,8 @@ public class StartScreenUI : MonoBehaviour
         if (isConnecting)
             return;
 
-        if (multiplayerRoomManager == null ||
+        MultiplayerRoomManager roomManager = GetMultiplayerRoomManager();
+        if (roomManager == null ||
             roomCodeInputField == null)
         {
             Debug.LogError(
@@ -487,7 +496,7 @@ public class StartScreenUI : MonoBehaviour
         try
         {
             bool success =
-                await multiplayerRoomManager.JoinRoom(code);
+                await roomManager.JoinRoom(code);
 
             if (success)
             {

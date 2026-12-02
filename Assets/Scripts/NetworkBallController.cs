@@ -449,75 +449,90 @@ public class NetworkBallController : NetworkBehaviour
             launchingSquare, strikeOrigin, strikeDirection, strikeSpeed, out selection);
 
         FoursquareGameManager gameManager = FoursquareGameManager.Instance;
-        if (gameManager == null)
+        bool rulesActive = AreRulesActive();
+
+        if (hitterRole == SquareRole.Spectator)
         {
-            Debug.LogError(
-                "Foursquare rules are not active: City is missing FoursquareGameManager. " +
-                "Run FourSquare > Configure Fusion Gameplay in the Unity Editor.",
-                this);
-            return false;
+            hitterRole = GetLocalPlayerRole(launchingSquare);
+            if (hitterRole == SquareRole.Spectator &&
+                (GameStateManager.Instance == null || GameStateManager.Instance.Players.Count <= 1))
+            {
+                hitterRole = SquareRole.King;
+            }
         }
 
-        bool isServe = gameManager.CurrentState == FoursquareGameState.WaitingToServe;
-        if (isServe)
+        if (rulesActive)
         {
-            if (!isPhysicalHandStrike || hitterRole != gameManager.ServingRole)
+            bool isServe = gameManager.CurrentState == FoursquareGameState.WaitingToServe;
+            if (isServe)
+            {
+                if (!isPhysicalHandStrike || hitterRole != gameManager.ServingRole)
+                {
+                    Debug.LogWarning(
+                        $"[NetworkBallController] Serve hit rejected: physical={isPhysicalHandStrike}, " +
+                        $"hitterRole={hitterRole}, servingRole={gameManager.ServingRole}.",
+                        this);
+                    return false;
+                }
+            }
+            else if (gameManager.CurrentState != FoursquareGameState.Playing)
+            {
+                Debug.LogWarning(
+                    $"[NetworkBallController] Hit rejected: game state is {gameManager.CurrentState}.",
+                    this);
                 return false;
-        }
-        else if (gameManager.CurrentState != FoursquareGameState.Playing)
-        {
-            return false;
-        }
+            }
 
-        if (lastAuthoritativeHitTimes.TryGetValue(hitterRole, out float lastHitTime) &&
-            Time.time < lastHitTime + hitCooldown)
-        {
-            Debug.Log(
-                $"[NetworkBallController] Ignored duplicate hit from {hitterRole} " +
-                $"within the {hitCooldown:0.##}s hit cooldown.",
-                this);
-            return false;
-        }
+            if (lastAuthoritativeHitTimes.TryGetValue(hitterRole, out float lastHitTime) &&
+                Time.time < lastHitTime + hitCooldown)
+            {
+                Debug.Log(
+                    $"[NetworkBallController] Ignored duplicate hit from {hitterRole} " +
+                    $"within the {hitCooldown:0.##}s hit cooldown.",
+                    this);
+                return false;
+            }
 
-        lastAuthoritativeHitTimes[hitterRole] = Time.time;
+            lastAuthoritativeHitTimes[hitterRole] = Time.time;
 
-        if (foursquareBall == null)
-            foursquareBall = GetComponent<FoursquareBall>();
-        if (foursquareBall == null)
-        {
-            Debug.LogError(
-                "FoursquareGameManager is active, but the network ball has no FoursquareBall rule tracker.",
-                this);
-            return false;
-        }
+            if (foursquareBall == null)
+                foursquareBall = GetComponent<FoursquareBall>();
+            if (foursquareBall == null)
+            {
+                Debug.LogError(
+                    "FoursquareGameManager is active, but the network ball has no FoursquareBall rule tracker.",
+                    this);
+                return false;
+            }
 
-        if (isPhysicalHandStrike)
-        {
-            pendingHitterPlayer = hitterPlayer;
-            pendingHitterRole = hitterRole;
-            pendingHitterHand = hitterHand;
-        }
+            if (isPhysicalHandStrike)
+            {
+                pendingHitterPlayer = hitterPlayer;
+                pendingHitterRole = hitterRole;
+                pendingHitterHand = hitterHand;
+            }
 
-        if (isServe)
-        {
-            if (!gameManager.TryBeginServe(hitterRole))
+            if (isServe)
+            {
+                if (!gameManager.TryBeginServe(hitterRole))
+                {
+                    ClearPendingHitter();
+                    return false;
+                }
+            }
+            else if (!foursquareBall.RegisterPlayerHit(
+                         hitterRole, targetFound ? selection.targetSquare : -1))
             {
                 ClearPendingHitter();
                 return false;
             }
         }
-        else if (!foursquareBall.RegisterPlayerHit(
-                     hitterRole, targetFound ? selection.targetSquare : -1))
-        {
-            ClearPendingHitter();
-            return false;
-        }
 
         if (isPhysicalHandStrike)
         {
-            lastHitterPlayer = pendingHitterPlayer;
-            lastHitterRole = pendingHitterRole;
-            lastHitterHand = pendingHitterHand;
+            lastHitterPlayer = hitterPlayer;
+            lastHitterRole = hitterRole;
+            lastHitterHand = hitterHand;
             PlayBallHaptic(lastHitterPlayer, lastHitterHand, isOutHaptic: false);
             ClearPendingHitter();
         }
@@ -561,6 +576,8 @@ public class NetworkBallController : NetworkBehaviour
             hand.GetComponentInParent<FourSquareFusionPlayer>();
         if (IsNetworked && (handOwner == null || !handOwner.IsLocallyOwned))
             return;
+        if (IsNetworked && AreRulesActive() && hand.PlayerRole == SquareRole.Spectator)
+            return;
 
         if (lastHitTimes.TryGetValue(hand, out float lastHitTime)
             && Time.time < lastHitTime + hitCooldown)
@@ -600,16 +617,20 @@ public class NetworkBallController : NetworkBehaviour
             ? courtTargetManager.GetSquareFromPosition(transform.position)
             : sourceSquare;
 
+        SquareRole hitterRole = hand.PlayerRole != SquareRole.Spectator
+            ? hand.PlayerRole
+            : GetLocalPlayerRole(currentSquare);
+
         lastHitTimes[hand] = Time.time;
         Debug.Log(
-            $"[NetworkBallController] Intentional hand strike detected: role={hand.PlayerRole}, " +
+            $"[NetworkBallController] Intentional hand strike detected: role={hitterRole} (handRole={hand.PlayerRole}), " +
             $"speed={handSpeed:F2} m/s, approach={approachSpeed:F2} m/s, square={currentSquare}.",
             this);
 
         if (HasGameplayAuthority)
         {
             TryLaunchAuthoritative(
-                transform.position, strikeDirection, strikeSpeed, currentSquare, hand.PlayerRole,
+                transform.position, strikeDirection, strikeSpeed, currentSquare, hitterRole,
                 isPhysicalHandStrike: true,
                 hitterPlayer: handOwner != null ? handOwner.AuthorityPlayer : PlayerRef.None,
                 hitterHand: hand.HandSide);
@@ -618,7 +639,7 @@ public class NetworkBallController : NetworkBehaviour
         {
             PlayBallHitSound();
             RPC_RequestHit(
-                transform.position, strikeDirection, strikeSpeed, currentSquare, (int)hand.PlayerRole,
+                transform.position, strikeDirection, strikeSpeed, currentSquare, (int)hitterRole,
                 isPhysicalHandStrike: true,
                 hitterHand: (int)hand.HandSide);
         }
@@ -640,7 +661,7 @@ public class NetworkBallController : NetworkBehaviour
 
         if (!System.Enum.IsDefined(typeof(SquareRole), hitterRole) ||
             hitterRole == (int)SquareRole.Spectator ||
-            !IsPlayerAuthorizedForRole(info.Source, (SquareRole)hitterRole))
+            !IsPlayerAuthorizedForRole(info.Source, (SquareRole)hitterRole, launchingSquare))
         {
             Debug.LogWarning($"Ignoring ball-hit request with invalid player role {hitterRole}.", this);
             return;
@@ -736,14 +757,27 @@ public class NetworkBallController : NetworkBehaviour
             GameStateManager.Instance?.ApplyNetworkGameStarted();
     }
 
-    private static bool IsPlayerAuthorizedForRole(PlayerRef source, SquareRole role)
+    private static bool AreRulesActive()
+    {
+        return FoursquareGameManager.Instance != null &&
+               GameStateManager.Instance != null &&
+               GameStateManager.Instance.HasGameStarted &&
+               FoursquareGameManager.Instance.CurrentState != FoursquareGameState.WaitingToStart;
+    }
+
+    private static bool IsPlayerAuthorizedForRole(PlayerRef source, SquareRole role, int launchingSquare)
     {
         FourSquareFusionPlayer[] players =
             FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
         foreach (FourSquareFusionPlayer player in players)
         {
             if (player != null && player.PlayerId == source.ToString())
-                return player.PlayerRole == role;
+            {
+                return player.PlayerRole == role ||
+                    (player.PlayerRole == SquareRole.Spectator &&
+                     !AreRulesActive() &&
+                     role == FoursquareCourt.GetRoleForSquare(launchingSquare));
+            }
         }
 
         return false;
@@ -806,6 +840,11 @@ public class NetworkBallController : NetworkBehaviour
             if (wildDir.y < 0.3f) wildDir.y = 0.45f;
             ballRigidbody.linearVelocity = wildDir.normalized * (impulse.magnitude * 1.15f);
         }
+
+        Debug.Log(
+            $"[BallHitDebug] OUT OF BOUNDS HIT | strikeVelocity={strikeVelocity} | " +
+            $"ballVelocityBefore={preCollisionVelocity} | ballVelocityAfter={ballRigidbody.linearVelocity} | " +
+            $"HasStateAuthority={HasGameplayAuthority} | HasInputAuthority={(Object != null && Object.IsValid && Object.HasInputAuthority)}", this);
     }
 
     private void LaunchAt(Vector3 target, Vector3? originOverride = null, float strikeSpeed = 2.5f)
@@ -854,9 +893,19 @@ public class NetworkBallController : NetworkBehaviour
         float launchVy = (target.y - origin.y + 0.5f * gravityMagnitude * totalFlightTime * totalFlightTime) / totalFlightTime;
         Vector3 launchVelocity = velocityXZ + Vector3.up * launchVy;
 
+        Vector3 ballVelocityBefore = preCollisionVelocity;
+        bool ballKinematicBefore = ballRigidbody.isKinematic;
+
         ballRigidbody.WakeUp();
         ballRigidbody.linearVelocity = launchVelocity;
         ballRigidbody.angularVelocity = Vector3.zero;
+
+        Debug.Log(
+            $"[BallHitDebug] HAND HIT | handVelocity={strikeSpeed:F2} m/s | " +
+            $"ballVelocityBefore={ballVelocityBefore} | calculatedBallVelocity={launchVelocity} | " +
+            $"HasStateAuthority={HasGameplayAuthority} | HasInputAuthority={(Object != null && Object.IsValid && Object.HasInputAuthority)} | " +
+            $"ballIsKinematicBefore={ballKinematicBefore} | ballVelocityAfter={ballRigidbody.linearVelocity} | " +
+            $"targetMethod=CourtTargetManager.ShowTargetIndicator", this);
 
         Debug.Log($"[NetworkBallController] Launch: origin {origin}, target {target}, speed {strikeSpeed:0.#} m/s, apex {apexY:0.##}m, time {totalFlightTime:0.##}s, vel {launchVelocity}.", this);
     }

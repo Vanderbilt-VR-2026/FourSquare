@@ -112,6 +112,10 @@ public class EndScreenUI : MonoBehaviour
         if (roomManager != null)
             await roomManager.LeaveRoom();
 
+        FourSquareFusionSession fusionSession = FourSquareFusionSession.Instance;
+        if (fusionSession != null)
+            await fusionSession.DisconnectAsync();
+
         SceneManager.LoadScene("StartScene");
     }
 

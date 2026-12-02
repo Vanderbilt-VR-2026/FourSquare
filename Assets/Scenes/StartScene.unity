@@ -39037,7 +39037,6 @@ GameObject:
   m_Component:
   - component: {fileID: 1076665807}
   - component: {fileID: 1076665808}
-  - component: {fileID: 1076665809}
   m_Layer: 0
   m_Name: GameStateManager
   m_TagString: Untagged
@@ -39081,35 +39080,6 @@ MonoBehaviour:
   ballSpawnDelay: 0.5
   hasGameStarted: 0
   playerList: []
---- !u!114 &1076665809
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1076665806}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 2f62ba1182c934aba9994c871e63a3fd, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::StartScreenUI
-  createRoomButton: {fileID: 269832108}
-  joinRoomButton: {fileID: 529881805}
-  quitButton: {fileID: 224035037}
-  joinRoomBackButton: {fileID: 772261963}
-  joinRoomConfirmButton: {fileID: 126247433}
-  startScreenPanel: {fileID: 1490305357}
-  joinRoomPanel: {fileID: 1802392599}
-  playerCamera: {fileID: 1136803573}
-  menuCanvas: {fileID: 1893488806}
-  menuDistance: 2
-  menuHeightOffset: 0.15
-  fallbackCameraHeight: 1.6
-  trackingInitializationTimeout: 5
-  roomCodeManager: {fileID: 1057470867}
-  roomCodeInputField: {fileID: 628152953}
-  connectionStatusText: {fileID: 0}
-  multiplayerRoomManager: {fileID: 1993663997}
 --- !u!43 &1079551080
 Mesh:
   m_ObjectHideFlags: 0
@@ -61950,7 +61920,6 @@ GameObject:
   - component: {fileID: 1660729396}
   - component: {fileID: 1660729397}
   - component: {fileID: 1660729398}
-  - component: {fileID: 1660729399}
   m_Layer: 0
   m_Name: _Managers
   m_TagString: Untagged
@@ -62009,18 +61978,6 @@ MonoBehaviour:
   horizontalOffset: 0
   verticalOffset: 0.75
   forwardOffset: -0.2
---- !u!114 &1660729399
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1660729395}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: f6373381a1be64819bdb9772166ea223, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::Player2Test
 --- !u!1 &1664605602
 GameObject:
   m_ObjectHideFlags: 0
