@@ -299,6 +299,580 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         EnsureRigBuilt();
     }
 
+    private void SetupFloatingHandsMesh()
+    {
+        if (!useFloatingHands || stickmanTransform == null || floatingMeshInitialized)
+            return;
+
+        SkinnedMeshRenderer bodyRenderer = null;
+        foreach (SkinnedMeshRenderer renderer in stickmanTransform.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        {
+            if (renderer.gameObject.name.ToLowerInvariant().Contains("body") ||
+                (renderer.sharedMesh != null &&
+                 renderer.sharedMesh.name.ToLowerInvariant().Contains("mesh.002")))
+            {
+                bodyRenderer = renderer;
+                break;
+            }
+        }
+
+        if (bodyRenderer == null || bodyRenderer.sharedMesh == null)
+            return;
+
+        Mesh originalMesh = bodyRenderer.sharedMesh;
+        if (!originalMesh.isReadable)
+        {
+            Debug.LogWarning(
+                "FourSquareFusionPlayer: Stickman mesh is not readable on this platform. Preserving default avatar mesh.",
+                this);
+            return;
+        }
+
+        Mesh floatingMesh = Instantiate(originalMesh);
+        floatingMesh.name = originalMesh.name + "_FloatingHands";
+        Transform[] bones = bodyRenderer.bones;
+        int boneCount = bones != null ? bones.Length : 0;
+        if (boneCount == 0)
+        {
+            Destroy(floatingMesh);
+            return;
+        }
+
+        int[] boneCategory = new int[boneCount];
+        int leftHandIndex = -1;
+        int rightHandIndex = -1;
+        int leftShoulderIndex = -1;
+        int rightShoulderIndex = -1;
+
+        for (int i = 0; i < boneCount; i++)
+        {
+            if (bones[i] == null)
+                continue;
+
+            string boneName = bones[i].name;
+            if (boneName.Contains("LeftHand"))
+            {
+                boneCategory[i] = 3;
+                if (boneName == "mixamorig:LeftHand" || boneName.EndsWith(":LeftHand") ||
+                    boneName == "LeftHand")
+                {
+                    leftHandIndex = i;
+                }
+            }
+            else if (boneName.Contains("RightHand"))
+            {
+                boneCategory[i] = 4;
+                if (boneName == "mixamorig:RightHand" || boneName.EndsWith(":RightHand") ||
+                    boneName == "RightHand")
+                {
+                    rightHandIndex = i;
+                }
+            }
+            else if (boneName.Contains("LeftArm") || boneName.Contains("LeftForeArm"))
+            {
+                boneCategory[i] = 1;
+            }
+            else if (boneName.Contains("RightArm") || boneName.Contains("RightForeArm"))
+            {
+                boneCategory[i] = 2;
+            }
+            else if (boneName.Contains("LeftShoulder"))
+            {
+                leftShoulderIndex = i;
+            }
+            else if (boneName.Contains("RightShoulder"))
+            {
+                rightShoulderIndex = i;
+            }
+        }
+
+        BoneWeight[] weights = floatingMesh.boneWeights;
+        int vertexCount = floatingMesh.vertexCount;
+        int[] vertexCategory = new int[vertexCount];
+        for (int vertex = 0; vertex < vertexCount; vertex++)
+        {
+            BoneWeight weight = weights[vertex];
+            float armWeight = 0f;
+            float handWeight = 0f;
+            float bodyWeight = 0f;
+            AccumulateWeightCategory(weight.boneIndex0, weight.weight0, boneCategory, ref armWeight, ref handWeight, ref bodyWeight);
+            AccumulateWeightCategory(weight.boneIndex1, weight.weight1, boneCategory, ref armWeight, ref handWeight, ref bodyWeight);
+            AccumulateWeightCategory(weight.boneIndex2, weight.weight2, boneCategory, ref armWeight, ref handWeight, ref bodyWeight);
+            AccumulateWeightCategory(weight.boneIndex3, weight.weight3, boneCategory, ref armWeight, ref handWeight, ref bodyWeight);
+
+            if (handWeight > armWeight)
+            {
+                vertexCategory[vertex] = 2;
+                CleanHandBoneWeight(ref weight, boneCategory, leftHandIndex, rightHandIndex);
+                weights[vertex] = weight;
+            }
+            else if (bodyWeight > armWeight)
+            {
+                CleanBodyBoneWeight(ref weight, boneCategory, leftShoulderIndex, rightShoulderIndex);
+                weights[vertex] = weight;
+            }
+            else
+            {
+                vertexCategory[vertex] = 1;
+            }
+        }
+
+        Vector3[] originalVertices = originalMesh.vertices;
+        HashSet<int> leftWristIndices = new HashSet<int>();
+        HashSet<int> rightWristIndices = new HashSet<int>();
+        HashSet<int> leftShoulderIndices = new HashSet<int>();
+        HashSet<int> rightShoulderIndices = new HashSet<int>();
+
+        for (int subMesh = 0; subMesh < floatingMesh.subMeshCount; subMesh++)
+        {
+            int[] triangles = floatingMesh.GetTriangles(subMesh);
+            List<int> cleanTriangles = new List<int>(triangles.Length);
+            for (int i = 0; i < triangles.Length; i += 3)
+            {
+                int t0 = triangles[i];
+                int t1 = triangles[i + 1];
+                int t2 = triangles[i + 2];
+                int c0 = vertexCategory[t0];
+                int c1 = vertexCategory[t1];
+                int c2 = vertexCategory[t2];
+
+                if (c0 == 1 || c1 == 1 || c2 == 1)
+                {
+                    bool hasHand = c0 == 2 || c1 == 2 || c2 == 2;
+                    bool hasBody = c0 == 0 || c1 == 0 || c2 == 0;
+                    if (hasHand)
+                    {
+                        CollectBoundaryHandVertex(t0, c0, weights, boneCategory, leftWristIndices, rightWristIndices);
+                        CollectBoundaryHandVertex(t1, c1, weights, boneCategory, leftWristIndices, rightWristIndices);
+                        CollectBoundaryHandVertex(t2, c2, weights, boneCategory, leftWristIndices, rightWristIndices);
+                    }
+                    else if (hasBody)
+                    {
+                        CollectBoundaryBodyVertex(t0, c0, t0, t1, t2, weights, boneCategory, leftShoulderIndices, rightShoulderIndices, originalVertices);
+                        CollectBoundaryBodyVertex(t1, c1, t0, t1, t2, weights, boneCategory, leftShoulderIndices, rightShoulderIndices, originalVertices);
+                        CollectBoundaryBodyVertex(t2, c2, t0, t1, t2, weights, boneCategory, leftShoulderIndices, rightShoulderIndices, originalVertices);
+                    }
+                    continue;
+                }
+
+                if (c0 == c1 && c1 == c2)
+                {
+                    cleanTriangles.Add(t0);
+                    cleanTriangles.Add(t1);
+                    cleanTriangles.Add(t2);
+                }
+            }
+
+            floatingMesh.SetTriangles(cleanTriangles.ToArray(), subMesh);
+        }
+
+        floatingMesh.boneWeights = weights;
+        floatingMesh.RecalculateBounds();
+        bodyRenderer.updateWhenOffscreen = true;
+        bodyRenderer.sharedMesh = floatingMesh;
+        floatingMeshInitialized = true;
+
+        CreateVisualCaps(
+            bodyRenderer,
+            originalMesh,
+            originalVertices,
+            leftWristIndices,
+            rightWristIndices,
+            leftShoulderIndices,
+            rightShoulderIndices,
+            leftHandIndex,
+            rightHandIndex,
+            leftShoulderIndex,
+            rightShoulderIndex);
+    }
+
+    private void CreateVisualCaps(
+        SkinnedMeshRenderer bodyRenderer,
+        Mesh originalMesh,
+        Vector3[] originalVertices,
+        HashSet<int> leftWristIndices,
+        HashSet<int> rightWristIndices,
+        HashSet<int> leftShoulderIndices,
+        HashSet<int> rightShoulderIndices,
+        int leftHandIndex,
+        int rightHandIndex,
+        int leftShoulderIndex,
+        int rightShoulderIndex)
+    {
+        Material capMaterial = bodyRenderer.sharedMaterial;
+        int capLayer = stickmanTransform.gameObject.layer;
+        Matrix4x4[] bindposes = originalMesh.bindposes;
+        List<Renderer> renderers = avatarRenderers != null
+            ? new List<Renderer>(avatarRenderers)
+            : new List<Renderer>();
+
+        if (leftHandBone != null)
+        {
+            Matrix4x4 bindPose = leftHandIndex >= 0 && bindposes != null && leftHandIndex < bindposes.Length
+                ? bindposes[leftHandIndex]
+                : Matrix4x4.identity;
+            ComputeOpeningBounds(leftWristIndices, originalVertices, bindPose, out Vector3 centroid, out Vector3 extents);
+            GameObject cap = CreateCapObject("LeftWristCap", leftHandBone, centroid, extents, capMaterial, capLayer);
+            if (cap != null)
+                renderers.Add(cap.GetComponent<Renderer>());
+        }
+
+        if (rightHandBone != null)
+        {
+            Matrix4x4 bindPose = rightHandIndex >= 0 && bindposes != null && rightHandIndex < bindposes.Length
+                ? bindposes[rightHandIndex]
+                : Matrix4x4.identity;
+            ComputeOpeningBounds(rightWristIndices, originalVertices, bindPose, out Vector3 centroid, out Vector3 extents);
+            GameObject cap = CreateCapObject("RightWristCap", rightHandBone, centroid, extents, capMaterial, capLayer);
+            if (cap != null)
+                renderers.Add(cap.GetComponent<Renderer>());
+        }
+
+        Transform leftShoulderBone = FindChild(stickmanTransform, "mixamorig:LeftShoulder")
+            ?? FindChild(stickmanTransform, "LeftShoulder");
+        if (leftShoulderBone != null)
+        {
+            Matrix4x4 bindPose = leftShoulderIndex >= 0 && bindposes != null && leftShoulderIndex < bindposes.Length
+                ? bindposes[leftShoulderIndex]
+                : Matrix4x4.identity;
+            ComputeOpeningBounds(leftShoulderIndices, originalVertices, bindPose, out Vector3 centroid, out Vector3 extents);
+            leftShoulderCap = CreateCapObject("LeftShoulderCap", leftShoulderBone, centroid, extents, capMaterial, capLayer);
+        }
+
+        Transform rightShoulderBone = FindChild(stickmanTransform, "mixamorig:RightShoulder")
+            ?? FindChild(stickmanTransform, "RightShoulder");
+        if (rightShoulderBone != null)
+        {
+            Matrix4x4 bindPose = rightShoulderIndex >= 0 && bindposes != null && rightShoulderIndex < bindposes.Length
+                ? bindposes[rightShoulderIndex]
+                : Matrix4x4.identity;
+            ComputeOpeningBounds(rightShoulderIndices, originalVertices, bindPose, out Vector3 centroid, out Vector3 extents);
+            rightShoulderCap = CreateCapObject("RightShoulderCap", rightShoulderBone, centroid, extents, capMaterial, capLayer);
+        }
+
+        avatarRenderers = renderers.ToArray();
+        bool isFusionRunning = Runner != null && Runner.IsRunning;
+        bool isLocal = isFusionRunning
+            ? HasLocalAuthority
+            : (Object == null || !Object.IsValid || Object.HasInputAuthority);
+        UpdateShoulderCapsVisibility(isLocal);
+    }
+
+    private static GameObject CreateCapObject(
+        string objectName,
+        Transform parentBone,
+        Vector3 localPosition,
+        Vector3 extents,
+        Material material,
+        int layer)
+    {
+        if (parentBone == null)
+            return null;
+
+        GameObject capObject = new GameObject(objectName);
+        capObject.transform.SetParent(parentBone, false);
+        capObject.transform.localPosition = localPosition;
+        capObject.transform.localRotation = Quaternion.identity;
+        capObject.transform.localScale = Vector3.one;
+        capObject.layer = layer;
+        capObject.AddComponent<MeshFilter>().sharedMesh =
+            GenerateEllipsoidMesh(extents.x, extents.y, extents.z);
+        capObject.AddComponent<MeshRenderer>().sharedMaterial = material;
+        return capObject;
+    }
+
+    private static Mesh GenerateEllipsoidMesh(float radiusX, float radiusY, float radiusZ, int latitudeSegments = 8, int longitudeSegments = 12)
+    {
+        Mesh mesh = new Mesh { name = "CapMesh" };
+        int vertexCount = (latitudeSegments + 1) * (longitudeSegments + 1);
+        Vector3[] vertices = new Vector3[vertexCount];
+        Vector3[] normals = new Vector3[vertexCount];
+        Vector2[] uvs = new Vector2[vertexCount];
+        List<int> triangles = new List<int>(latitudeSegments * longitudeSegments * 12);
+        float inverseLatitude = 1f / latitudeSegments;
+        float inverseLongitude = 1f / longitudeSegments;
+        int vertexIndex = 0;
+
+        for (int latitude = 0; latitude <= latitudeSegments; latitude++)
+        {
+            float theta = latitude * Mathf.PI * inverseLatitude;
+            float sinTheta = Mathf.Sin(theta);
+            float cosTheta = Mathf.Cos(theta);
+            for (int longitude = 0; longitude <= longitudeSegments; longitude++)
+            {
+                float phi = longitude * 2f * Mathf.PI * inverseLongitude;
+                float x = radiusX * sinTheta * Mathf.Cos(phi);
+                float y = radiusY * cosTheta;
+                float z = radiusZ * sinTheta * Mathf.Sin(phi);
+                vertices[vertexIndex] = new Vector3(x, y, z);
+                normals[vertexIndex] = new Vector3(
+                    radiusX > 0.0001f ? x / (radiusX * radiusX) : 0f,
+                    radiusY > 0.0001f ? y / (radiusY * radiusY) : 0f,
+                    radiusZ > 0.0001f ? z / (radiusZ * radiusZ) : 0f).normalized;
+                uvs[vertexIndex] = new Vector2(longitude * inverseLongitude, latitude * inverseLatitude);
+                vertexIndex++;
+            }
+        }
+
+        for (int latitude = 0; latitude < latitudeSegments; latitude++)
+        {
+            for (int longitude = 0; longitude < longitudeSegments; longitude++)
+            {
+                int current = latitude * (longitudeSegments + 1) + longitude;
+                int next = current + longitudeSegments + 1;
+                triangles.Add(current);
+                triangles.Add(current + 1);
+                triangles.Add(next);
+                triangles.Add(next);
+                triangles.Add(current + 1);
+                triangles.Add(next + 1);
+                triangles.Add(current);
+                triangles.Add(next);
+                triangles.Add(current + 1);
+                triangles.Add(next);
+                triangles.Add(next + 1);
+                triangles.Add(current + 1);
+            }
+        }
+
+        mesh.vertices = vertices;
+        mesh.normals = normals;
+        mesh.uv = uvs;
+        mesh.triangles = triangles.ToArray();
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    private static void ComputeOpeningBounds(
+        HashSet<int> vertexIndices,
+        Vector3[] vertices,
+        Matrix4x4 bindPose,
+        out Vector3 localCentroid,
+        out Vector3 extents)
+    {
+        if (vertexIndices == null || vertexIndices.Count == 0)
+        {
+            localCentroid = Vector3.zero;
+            extents = new Vector3(0.045f, 0.045f, 0.045f);
+            return;
+        }
+
+        Vector3 sum = Vector3.zero;
+        Vector3 minimum = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+        Vector3 maximum = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+        foreach (int index in vertexIndices)
+        {
+            Vector3 boneLocal = bindPose.MultiplyPoint3x4(vertices[index]);
+            sum += boneLocal;
+            minimum = Vector3.Min(minimum, boneLocal);
+            maximum = Vector3.Max(maximum, boneLocal);
+        }
+
+        localCentroid = sum / vertexIndices.Count;
+        Vector3 size = (maximum - minimum) * 0.5f;
+        extents = new Vector3(
+            Mathf.Max(0.02f, size.x * 1.2f),
+            Mathf.Max(0.02f, size.y * 1.2f),
+            Mathf.Max(0.02f, size.z * 1.2f));
+    }
+
+    private static void CollectBoundaryHandVertex(
+        int vertexIndex,
+        int category,
+        BoneWeight[] weights,
+        int[] boneCategory,
+        HashSet<int> leftSet,
+        HashSet<int> rightSet)
+    {
+        if (category != 2)
+            return;
+
+        BoneWeight weight = weights[vertexIndex];
+        bool isLeft = false;
+        bool isRight = false;
+        CheckHandSide(weight.boneIndex0, boneCategory, ref isLeft, ref isRight);
+        CheckHandSide(weight.boneIndex1, boneCategory, ref isLeft, ref isRight);
+        CheckHandSide(weight.boneIndex2, boneCategory, ref isLeft, ref isRight);
+        CheckHandSide(weight.boneIndex3, boneCategory, ref isLeft, ref isRight);
+        if (isRight)
+            rightSet.Add(vertexIndex);
+        else
+            leftSet.Add(vertexIndex);
+    }
+
+    private static void CollectBoundaryBodyVertex(
+        int vertexIndex,
+        int category,
+        int t0,
+        int t1,
+        int t2,
+        BoneWeight[] weights,
+        int[] boneCategory,
+        HashSet<int> leftSet,
+        HashSet<int> rightSet,
+        Vector3[] originalVertices)
+    {
+        if (category != 0)
+            return;
+
+        bool isLeft = false;
+        bool isRight = false;
+        CheckArmSideInTriangle(t0, weights, boneCategory, ref isLeft, ref isRight);
+        CheckArmSideInTriangle(t1, weights, boneCategory, ref isLeft, ref isRight);
+        CheckArmSideInTriangle(t2, weights, boneCategory, ref isLeft, ref isRight);
+        if (!isLeft && !isRight)
+        {
+            if (originalVertices[vertexIndex].x < 0f)
+                isRight = true;
+            else
+                isLeft = true;
+        }
+
+        if (isRight)
+            rightSet.Add(vertexIndex);
+        else
+            leftSet.Add(vertexIndex);
+    }
+
+    private static void CheckArmSideInTriangle(
+        int vertexIndex,
+        BoneWeight[] weights,
+        int[] boneCategory,
+        ref bool isLeft,
+        ref bool isRight)
+    {
+        BoneWeight weight = weights[vertexIndex];
+        CheckArmBoneSide(weight.boneIndex0, weight.weight0, boneCategory, ref isLeft, ref isRight);
+        CheckArmBoneSide(weight.boneIndex1, weight.weight1, boneCategory, ref isLeft, ref isRight);
+        CheckArmBoneSide(weight.boneIndex2, weight.weight2, boneCategory, ref isLeft, ref isRight);
+        CheckArmBoneSide(weight.boneIndex3, weight.weight3, boneCategory, ref isLeft, ref isRight);
+    }
+
+    private static void CheckArmBoneSide(
+        int boneIndex,
+        float weight,
+        int[] boneCategory,
+        ref bool isLeft,
+        ref bool isRight)
+    {
+        if (weight <= 0.001f || boneIndex < 0 || boneIndex >= boneCategory.Length)
+            return;
+
+        if (boneCategory[boneIndex] == 1)
+            isLeft = true;
+        else if (boneCategory[boneIndex] == 2)
+            isRight = true;
+    }
+
+    private static void AccumulateWeightCategory(
+        int boneIndex,
+        float weight,
+        int[] boneCategory,
+        ref float armWeight,
+        ref float handWeight,
+        ref float bodyWeight)
+    {
+        if (weight <= 0f || boneIndex < 0 || boneIndex >= boneCategory.Length)
+            return;
+
+        int category = boneCategory[boneIndex];
+        if (category == 1 || category == 2)
+            armWeight += weight;
+        else if (category == 3 || category == 4)
+            handWeight += weight;
+        else
+            bodyWeight += weight;
+    }
+
+    private static void CleanHandBoneWeight(
+        ref BoneWeight weight,
+        int[] boneCategory,
+        int fallbackLeftHand,
+        int fallbackRightHand)
+    {
+        bool isLeft = false;
+        bool isRight = false;
+        CheckHandSide(weight.boneIndex0, boneCategory, ref isLeft, ref isRight);
+        CheckHandSide(weight.boneIndex1, boneCategory, ref isLeft, ref isRight);
+        CheckHandSide(weight.boneIndex2, boneCategory, ref isLeft, ref isRight);
+        CheckHandSide(weight.boneIndex3, boneCategory, ref isLeft, ref isRight);
+        if (IsArmBone(weight.boneIndex0, boneCategory)) weight.weight0 = 0f;
+        if (IsArmBone(weight.boneIndex1, boneCategory)) weight.weight1 = 0f;
+        if (IsArmBone(weight.boneIndex2, boneCategory)) weight.weight2 = 0f;
+        if (IsArmBone(weight.boneIndex3, boneCategory)) weight.weight3 = 0f;
+
+        float total = weight.weight0 + weight.weight1 + weight.weight2 + weight.weight3;
+        if (total > 0.0001f)
+        {
+            float inverse = 1f / total;
+            weight.weight0 *= inverse;
+            weight.weight1 *= inverse;
+            weight.weight2 *= inverse;
+            weight.weight3 *= inverse;
+            return;
+        }
+
+        int fallback = isRight ? fallbackRightHand : fallbackLeftHand;
+        if (fallback < 0)
+            fallback = fallbackLeftHand >= 0 ? fallbackLeftHand : fallbackRightHand;
+        if (fallback >= 0)
+        {
+            weight.boneIndex0 = fallback;
+            weight.weight0 = 1f;
+        }
+    }
+
+    private static void CleanBodyBoneWeight(
+        ref BoneWeight weight,
+        int[] boneCategory,
+        int fallbackLeftShoulder,
+        int fallbackRightShoulder)
+    {
+        if (IsArmBone(weight.boneIndex0, boneCategory)) weight.weight0 = 0f;
+        if (IsArmBone(weight.boneIndex1, boneCategory)) weight.weight1 = 0f;
+        if (IsArmBone(weight.boneIndex2, boneCategory)) weight.weight2 = 0f;
+        if (IsArmBone(weight.boneIndex3, boneCategory)) weight.weight3 = 0f;
+        float total = weight.weight0 + weight.weight1 + weight.weight2 + weight.weight3;
+        if (total > 0.0001f)
+        {
+            float inverse = 1f / total;
+            weight.weight0 *= inverse;
+            weight.weight1 *= inverse;
+            weight.weight2 *= inverse;
+            weight.weight3 *= inverse;
+            return;
+        }
+
+        int fallback = fallbackLeftShoulder >= 0
+            ? fallbackLeftShoulder
+            : fallbackRightShoulder >= 0 ? fallbackRightShoulder : 0;
+        weight.boneIndex0 = fallback;
+        weight.weight0 = 1f;
+    }
+
+    private static void CheckHandSide(
+        int boneIndex,
+        int[] boneCategory,
+        ref bool isLeft,
+        ref bool isRight)
+    {
+        if (boneIndex < 0 || boneIndex >= boneCategory.Length)
+            return;
+
+        if (boneCategory[boneIndex] == 3)
+            isLeft = true;
+        else if (boneCategory[boneIndex] == 4)
+            isRight = true;
+    }
+
+    private static bool IsArmBone(int boneIndex, int[] boneCategory)
+    {
+        if (boneIndex < 0 || boneIndex >= boneCategory.Length)
+            return false;
+
+        return boneCategory[boneIndex] == 1 || boneCategory[boneIndex] == 2;
+    }
+
     private void CreateSquareHead()
     {
         if (head == null)
@@ -476,6 +1050,109 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         ReadLocalPose(head, NetworkHeadPosition, NetworkHeadRotation);
         ReadLocalPose(leftHand, NetworkLeftHandPosition, NetworkLeftHandRotation);
         ReadLocalPose(rightHand, NetworkRightHandPosition, NetworkRightHandRotation);
+    }
+
+    private void LateUpdate()
+    {
+        if (useFloatingHands)
+            ApplyFloatingHandBones();
+
+        if (Object != null && Object.IsValid)
+            LogIkDiagnostics();
+    }
+
+    private void ApplyFloatingHandBones()
+    {
+        if (leftHandBone != null && ikLeftHandTarget != null)
+            leftHandBone.SetPositionAndRotation(ikLeftHandTarget.position, ikLeftHandTarget.rotation);
+
+        if (rightHandBone != null && ikRightHandTarget != null)
+            rightHandBone.SetPositionAndRotation(ikRightHandTarget.position, ikRightHandTarget.rotation);
+    }
+
+    private void ApplyLocalHandTargets()
+    {
+        if (leftHand != null && ikLeftHandTarget != null)
+        {
+            Quaternion leftRotation = leftHand.rotation * Quaternion.Euler(leftHandRotationOffset);
+            ikLeftHandTarget.SetPositionAndRotation(leftHand.position, leftRotation);
+        }
+
+        if (rightHand != null && ikRightHandTarget != null)
+        {
+            Quaternion rightRotation = rightHand.rotation * Quaternion.Euler(rightHandRotationOffset);
+            ikRightHandTarget.SetPositionAndRotation(rightHand.position, rightRotation);
+        }
+    }
+
+    private void ApplyRemoteHandTargets()
+    {
+        if (ikLeftHandTarget != null && NetworkLeftHandPosition != Vector3.zero)
+            ikLeftHandTarget.SetPositionAndRotation(NetworkLeftHandPosition, NetworkLeftHandRotation);
+
+        if (ikRightHandTarget != null && NetworkRightHandPosition != Vector3.zero)
+            ikRightHandTarget.SetPositionAndRotation(NetworkRightHandPosition, NetworkRightHandRotation);
+    }
+
+    private void EnsureRigBuilt()
+    {
+        if (rigBuilder == null)
+            return;
+
+        if (mixamoAnimator != null && !mixamoAnimator.enabled)
+            mixamoAnimator.enabled = true;
+
+        if (!rigBuilder.enabled)
+            rigBuilder.enabled = true;
+
+        if (!rigBuilder.graph.IsValid() && !rigBuilder.Build())
+            Debug.LogError("FourSquareFusionPlayer could not build the Animation Rigging graph.", this);
+    }
+
+    private void LogIkDiagnostics()
+    {
+        if (!logIkDiagnostics || Time.unscaledTime < nextIkDiagnosticTime)
+            return;
+
+        nextIkDiagnosticTime = Time.unscaledTime + Mathf.Max(0.01f, ikDiagnosticInterval);
+        if (leftHand == null || ikLeftHandTarget == null ||
+            rightHand == null || ikRightHandTarget == null)
+        {
+            Debug.LogWarning("IK diagnostic skipped because a hand or IK target is not assigned.", this);
+            return;
+        }
+
+        Debug.Log(
+            $"IK hands | left source: {leftHand.position}, left target: {ikLeftHandTarget.position}, " +
+            $"right source: {rightHand.position}, right target: {ikRightHandTarget.position}",
+            this);
+    }
+
+    private void UpdateBodyPositionAndRotation(Vector3 headPosition, Quaternion headRotation)
+    {
+        if (stickmanTransform == null)
+            return;
+
+        Vector3 bodyPosition = headPosition;
+        bodyPosition.y = transform.position.y;
+        stickmanTransform.position = bodyPosition;
+
+        Vector3 forward = headRotation * Vector3.forward;
+        forward.y = 0f;
+        if (forward.sqrMagnitude > 0.001f)
+            stickmanTransform.rotation = Quaternion.LookRotation(forward.normalized, Vector3.up);
+    }
+
+    private void UpdateLegLocomotion()
+    {
+        if (mixamoAnimator == null || !hasSpeedParameter)
+            return;
+
+        Vector3 displacement = transform.position - lastRootPosition;
+        displacement.y = 0f;
+        float speed = Time.deltaTime > 0f ? displacement.magnitude / Time.deltaTime : 0f;
+        lastRootPosition = transform.position;
+        mixamoAnimator.SetFloat("Speed", speed);
     }
 
     public void RequestRole(SquareRole role)

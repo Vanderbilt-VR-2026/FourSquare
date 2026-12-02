@@ -48,6 +48,9 @@ public class NetworkBallController : NetworkBehaviour
     [SerializeField, Min(0f)] private float preServeFloorClearance = 0.02f;
     [SerializeField, Min(0.01f)] private float preServeNudgeRequestInterval = 0.05f;
 
+    [Header("Ball Hit Splash")]
+    [SerializeField] private Material ballHitParticleMaterial;
+
     [Header("Serve Zone Visual")]
     [SerializeField] private Material serveZoneMaterial;
     [SerializeField] private Color serveZoneIdleColor = new Color(1f, 1f, 1f, 0.8f);
@@ -95,6 +98,7 @@ public class NetworkBallController : NetworkBehaviour
     private MeshRenderer serveZoneRenderer;
     private Mesh serveZoneMesh;
     private Material serveZoneRuntimeMaterial;
+    private Texture2D ballHitParticleTexture;
     private Camera serveZoneViewerCamera;
     private FourSquareFusionPlayer localServeZonePlayer;
     private float nextLocalServeZonePlayerSearchTime;
@@ -137,6 +141,8 @@ public class NetworkBallController : NetworkBehaviour
         new Dictionary<BallHandMarker, float>();
     private readonly Dictionary<SquareRole, float> lastAuthoritativeHitTimes =
         new Dictionary<SquareRole, float>();
+    private readonly HashSet<BallHandMarker> handsWithHitSplash =
+        new HashSet<BallHandMarker>();
 
     public bool HasGameplayAuthority =>
         Object == null || !Object.IsValid || Object.HasStateAuthority;
@@ -283,6 +289,7 @@ public class NetworkBallController : NetworkBehaviour
     {
         if (Instance == this)
             Instance = null;
+        handsWithHitSplash.Clear();
         if (serveZoneVisual != null)
             serveZoneVisual.SetActive(false);
     }
@@ -297,6 +304,8 @@ public class NetworkBallController : NetworkBehaviour
             Destroy(serveZoneMesh);
         if (serveZoneRuntimeMaterial != null)
             Destroy(serveZoneRuntimeMaterial);
+        if (ballHitParticleTexture != null)
+            Destroy(ballHitParticleTexture);
     }
 
     public override void Spawned()
@@ -1171,6 +1180,8 @@ public class NetworkBallController : NetworkBehaviour
     private void OnTriggerExit(Collider other)
     {
         BallHandMarker hand = other.GetComponentInParent<BallHandMarker>();
+        if (hand != null)
+            handsWithHitSplash.Remove(hand);
         if (hand == preServeGrabHand)
         {
             preServeGrabHand = null;
@@ -1212,14 +1223,15 @@ public class NetworkBallController : NetworkBehaviour
         if (handSpeed < minimumHandSpeed || approachSpeed < minimumHandApproachSpeed)
             return;
 
-        if (lastHitTimes.TryGetValue(hand, out float lastHitTime)
-            && Time.time < lastHitTime + hitCooldown)
-        {
-            return;
-        }
-
         Vector3 handVelHorizontal = Vector3.ProjectOnPlane(handVel, Vector3.up);
         Vector3 handToBall = Vector3.ProjectOnPlane(toBall, Vector3.up);
+        Vector3 contactNormal = other.ClosestPoint(transform.position) - transform.position;
+        if (contactNormal.sqrMagnitude < 0.0001f)
+            contactNormal = -toBall;
+        if (contactNormal.sqrMagnitude < 0.0001f)
+            contactNormal = Vector3.up;
+        contactNormal.Normalize();
+        Vector3 hitContactPoint = transform.position + contactNormal * (GetBallRadius() + 0.005f);
         Vector3 strikeDirection;
         if (handVelHorizontal.sqrMagnitude > 0.04f)
         {
@@ -1245,6 +1257,14 @@ public class NetworkBallController : NetworkBehaviour
             ? hand.PlayerRole
             : GetLocalPlayerRole(currentSquare);
 
+        EmitHitSplashForContact(hand, hitterRole, hitContactPoint);
+
+        if (lastHitTimes.TryGetValue(hand, out float lastHitTime)
+            && Time.time < lastHitTime + hitCooldown)
+        {
+            return;
+        }
+
         lastHitTimes[hand] = Time.time;
         Debug.Log(
             $"[NetworkBallController] Intentional hand strike detected: role={hitterRole} (handRole={hand.PlayerRole}), " +
@@ -1264,6 +1284,23 @@ public class NetworkBallController : NetworkBehaviour
                 transform.position, strikeDirection, strikeSpeed, currentSquare, (int)hitterRole,
                 isPhysicalHandStrike: true);
         }
+    }
+
+    [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
+    private void RPC_RequestHitSplash(Vector3 contactPoint, int hitterRole, RpcInfo info = default)
+    {
+        if (!HasGameplayAuthority || !IsFinite(contactPoint))
+            return;
+
+        if (!System.Enum.IsDefined(typeof(SquareRole), hitterRole) ||
+            hitterRole == (int)SquareRole.Spectator ||
+            !IsPlayerAuthorizedForRole(info.Source, (SquareRole)hitterRole))
+        {
+            Debug.LogWarning($"Ignoring ball-hit splash request with invalid player role {hitterRole}.", this);
+            return;
+        }
+
+        ShowBallHitSplash(contactPoint);
     }
 
     [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
@@ -1290,6 +1327,156 @@ public class NetworkBallController : NetworkBehaviour
         TryLaunchAuthoritative(
             strikeOrigin, strikeDirection, strikeSpeed, launchingSquare, (SquareRole)hitterRole,
             isPhysicalHandStrike);
+    }
+
+    private void EmitHitSplashForContact(
+        BallHandMarker hand,
+        SquareRole hitterRole,
+        Vector3 contactPoint)
+    {
+        if (!handsWithHitSplash.Add(hand))
+            return;
+
+        if (HasGameplayAuthority)
+            ShowBallHitSplash(contactPoint);
+        else if (IsNetworked)
+            RPC_RequestHitSplash(contactPoint, (int)hitterRole);
+    }
+
+    [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
+    private void RPC_PlayBallHitSplash(Vector3 contactPoint)
+    {
+        if (!IsFinite(contactPoint))
+            return;
+
+        CreateBallHitSplash(contactPoint);
+    }
+
+    private void ShowBallHitSplash(Vector3 contactPoint)
+    {
+        if (IsNetworked)
+            RPC_PlayBallHitSplash(contactPoint);
+        else
+            CreateBallHitSplash(contactPoint);
+    }
+
+    private void CreateBallHitSplash(Vector3 contactPoint)
+    {
+        if (ballHitParticleMaterial == null ||
+            ballHitParticleMaterial.shader == null ||
+            ballHitParticleMaterial.shader.name != "Universal Render Pipeline/Particles/Unlit")
+        {
+            Debug.LogError(
+                "Ball-hit splash requires the BallHitParticleUnlit material using URP/Particles/Unlit.",
+                this);
+            return;
+        }
+
+        GameObject splashObject = new GameObject("Ball Hit Splash");
+        splashObject.transform.position = contactPoint;
+
+        splashObject.SetActive(true);
+        ParticleSystem particles = splashObject.AddComponent<ParticleSystem>();
+        ParticleSystem.MainModule main = particles.main;
+        main.duration = 0.35f;
+        main.loop = false;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(0.2f, 0.35f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(0.7f, 1.8f);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.015f, 0.025f);
+        main.startColor = new Color(1f, 1f, 1f, 0.82f);
+        main.gravityModifier = 0.15f;
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.maxParticles = 24;
+        main.stopAction = ParticleSystemStopAction.Destroy;
+
+        Gradient hitParticleFade = new Gradient();
+        hitParticleFade.SetKeys(
+            new[]
+            {
+                new GradientColorKey(Color.white, 0f),
+                new GradientColorKey(Color.white, 1f)
+            },
+            new[]
+            {
+                new GradientAlphaKey(1f, 0f),
+                new GradientAlphaKey(0f, 1f)
+            });
+        ParticleSystem.ColorOverLifetimeModule colorOverLifetime = particles.colorOverLifetime;
+        colorOverLifetime.enabled = true;
+        colorOverLifetime.color = new ParticleSystem.MinMaxGradient(hitParticleFade);
+
+        ParticleSystem.SizeOverLifetimeModule sizeOverLifetime = particles.sizeOverLifetime;
+        sizeOverLifetime.enabled = true;
+        sizeOverLifetime.size = new ParticleSystem.MinMaxCurve(
+            1f,
+            AnimationCurve.EaseInOut(0f, 1f, 1f, 0f));
+
+        ParticleSystem.EmissionModule emission = particles.emission;
+        emission.rateOverTime = 0f;
+        emission.SetBursts(new[]
+        {
+            new ParticleSystem.Burst(0f, 20)
+        });
+
+        ParticleSystem.ShapeModule shape = particles.shape;
+        shape.shapeType = ParticleSystemShapeType.Sphere;
+        shape.radius = 0.025f;
+        shape.randomDirectionAmount = 1f;
+
+        ParticleSystemRenderer particleRenderer = splashObject.GetComponent<ParticleSystemRenderer>();
+        Material particleMaterial = new Material(ballHitParticleMaterial);
+        particleMaterial.name = "Runtime White Ball Hit Splash";
+        particleMaterial.SetTexture("_BaseMap", GetBallHitParticleTexture());
+        particleMaterial.SetColor("_BaseColor", Color.white);
+        particleMaterial.SetFloat("_Surface", 1f);
+        particleMaterial.SetFloat("_Blend", 0f);
+        particleMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+        particleMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+        particleMaterial.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+        particleMaterial.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+        particleMaterial.SetFloat("_ZWrite", 0f);
+        particleMaterial.SetOverrideTag("RenderType", "Transparent");
+        particleMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        particleMaterial.renderQueue = (int)RenderQueue.Transparent;
+        particleRenderer.material = particleMaterial;
+        particleRenderer.renderMode = ParticleSystemRenderMode.Billboard;
+
+        particles.Play(true);
+        Destroy(particleMaterial, 2f);
+    }
+
+    private Texture2D GetBallHitParticleTexture()
+    {
+        if (ballHitParticleTexture != null)
+            return ballHitParticleTexture;
+
+        const int textureSize = 64;
+        Color[] pixels = new Color[textureSize * textureSize];
+        for (int y = 0; y < textureSize; y++)
+        {
+            for (int x = 0; x < textureSize; x++)
+            {
+                float u = ((x + 0.5f) / textureSize) * 2f - 1f;
+                float v = ((y + 0.5f) / textureSize) * 2f - 1f;
+                float distance = Mathf.Sqrt(u * u + v * v);
+                float alpha = 1f - Mathf.SmoothStep(0.98f, 1f, distance);
+                pixels[y * textureSize + x] = new Color(1f, 1f, 1f, alpha);
+            }
+        }
+
+        ballHitParticleTexture = new Texture2D(
+            textureSize,
+            textureSize,
+            TextureFormat.RGBA32,
+            false)
+        {
+            name = "Ball Hit Splash Soft Circle",
+            filterMode = FilterMode.Bilinear,
+            wrapMode = TextureWrapMode.Clamp
+        };
+        ballHitParticleTexture.SetPixels(pixels);
+        ballHitParticleTexture.Apply(false, true);
+        return ballHitParticleTexture;
     }
 
     [Rpc(RpcSources.StateAuthority, RpcTargets.All)]

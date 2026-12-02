@@ -432,8 +432,10 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
     }
     public void OnInput(NetworkRunner callbackRunner, NetworkInput input) { }
     public void OnInputMissing(NetworkRunner callbackRunner, PlayerRef player, NetworkInput input) { }
-    public void OnConnectedToServer(NetworkRunner callbackRunner) { }
-    public void OnDisconnectedFromServer(NetworkRunner callbackRunner, NetDisconnectReason reason) { }
+    void INetworkRunnerCallbacks.OnConnectedToServer(NetworkRunner callbackRunner) { }
+    void INetworkRunnerCallbacks.OnDisconnectedFromServer(
+        NetworkRunner callbackRunner,
+        NetDisconnectReason reason) { }
     public void OnConnectRequest(NetworkRunner callbackRunner, NetworkRunnerCallbackArgs.ConnectRequest request, byte[] token) { }
     public void OnConnectFailed(NetworkRunner callbackRunner, NetAddress remoteAddress, NetConnectFailedReason reason) { }
     public void OnSessionListUpdated(NetworkRunner callbackRunner, List<SessionInfo> sessionList) { }

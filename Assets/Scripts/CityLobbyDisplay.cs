@@ -12,7 +12,6 @@ public sealed class CityLobbyDisplay : MonoBehaviour
     private const float PlacementDistance = 1.4f;
     private const float VerticalOffset = -0.25f;
     private const float HoldConfirmDuration = 1.1f;
-    private const float HoldProgressDrainRate = 2f;
 
     private TMP_Text roomCodeLabelText;
     private TMP_Text roomCodeText;
@@ -234,84 +233,27 @@ public sealed class CityLobbyDisplay : MonoBehaviour
         promptObject.transform.SetParent(parent, false);
 
         RectTransform promptRect = (RectTransform)promptObject.transform;
-        promptRect.anchorMin = new Vector2(0.16f, 0.19f);
-        promptRect.anchorMax = new Vector2(0.84f, 0.34f);
+        promptRect.anchorMin = new Vector2(0.12f, 0.18f);
+        promptRect.anchorMax = new Vector2(0.88f, 0.34f);
         promptRect.offsetMin = Vector2.zero;
         promptRect.offsetMax = Vector2.zero;
 
-        GameObject badgeObject = new GameObject("A Hold Badge", typeof(RectTransform));
-        badgeObject.transform.SetParent(promptObject.transform, false);
-        RectTransform badgeRect = (RectTransform)badgeObject.transform;
-        badgeRect.anchorMin = new Vector2(0f, 0.5f);
-        badgeRect.anchorMax = new Vector2(0f, 0.5f);
-        badgeRect.pivot = new Vector2(0.5f, 0.5f);
-        badgeRect.sizeDelta = new Vector2(42f, 42f);
-        badgeRect.anchoredPosition = new Vector2(48f, 0f);
-        holdBadgeTransform = badgeObject.transform;
-
-        Image badgeBackground = badgeObject.AddComponent<Image>();
-        badgeBackground.sprite = ControllerButtonPromptUI.GetCircleSprite();
-        badgeBackground.color = new Color(0.45f, 0.83f, 1f, 0.42f);
-        badgeBackground.raycastTarget = false;
-
-        GameObject progressObject = new GameObject(
-            "Hold Progress Ring",
-            typeof(RectTransform),
-            typeof(Image));
-        progressObject.transform.SetParent(badgeObject.transform, false);
-        RectTransform progressRect = (RectTransform)progressObject.transform;
-        progressRect.anchorMin = Vector2.zero;
-        progressRect.anchorMax = Vector2.one;
-        progressRect.offsetMin = Vector2.zero;
-        progressRect.offsetMax = Vector2.zero;
-        holdProgressRing = progressObject.GetComponent<Image>();
-        holdProgressRing.sprite = badgeBackground.sprite;
-        holdProgressRing.type = Image.Type.Filled;
-        holdProgressRing.fillMethod = Image.FillMethod.Radial360;
-        holdProgressRing.fillOrigin = (int)Image.Origin360.Top;
-        holdProgressRing.fillClockwise = true;
-        holdProgressRing.fillAmount = 0f;
-        holdProgressRing.color = new Color(0.22f, 0.74f, 0.97f, 1f);
-        holdProgressRing.raycastTarget = false;
-
-        GameObject badgeCenterObject = new GameObject(
-            "A Badge Center",
-            typeof(RectTransform),
-            typeof(Image));
-        badgeCenterObject.transform.SetParent(badgeObject.transform, false);
-        RectTransform badgeCenterRect = (RectTransform)badgeCenterObject.transform;
-        badgeCenterRect.anchorMin = new Vector2(0.17f, 0.17f);
-        badgeCenterRect.anchorMax = new Vector2(0.83f, 0.83f);
-        badgeCenterRect.offsetMin = Vector2.zero;
-        badgeCenterRect.offsetMax = Vector2.zero;
-        Image badgeCenter = badgeCenterObject.GetComponent<Image>();
-        badgeCenter.sprite = badgeBackground.sprite;
-        badgeCenter.color = new Color(0.035f, 0.055f, 0.085f, 1f);
-        badgeCenter.raycastTarget = false;
-
-        TMP_Text badgeLabel = CreateText(
-            "A Button Glyph",
-            badgeCenterObject.transform,
+        ControllerButtonPromptUI.CreateHoldPrompt(
+            promptObject.transform,
+            "HOLD",
+            "A",
+            "TO START GAME",
+            bodyFont,
+            bodyMaterial,
+            font,
+            material,
+            23f,
+            46f,
             Vector2.zero,
             Vector2.one,
-            22f,
-            Color.white,
-            font,
-            material);
-        badgeLabel.text = "A";
-
-        actionPromptText = CreateText(
-            "Hold Action Label",
-            promptObject.transform,
-            new Vector2(0.2f, 0f),
-            new Vector2(0.96f, 1f),
-            23f,
-            new Color(0.91f, 0.95f, 0.98f, 1f),
-            bodyFont,
-            bodyMaterial);
-        actionPromptText.text = "HOLD TO START GAME";
-        actionPromptText.alignment = TextAlignmentOptions.Midline;
-        promptObject.SetActive(false);
+            out holdProgressRing,
+            out holdBadgeTransform,
+            out actionPromptText);
     }
 
     private void PerformEligibleAction()
@@ -407,7 +349,7 @@ public sealed class CityLobbyDisplay : MonoBehaviour
         }
         else
         {
-            holdTimer = Mathf.Max(0f, holdTimer - HoldProgressDrainRate * Time.unscaledDeltaTime);
+            ResetHoldProgress();
         }
 
         UpdateHoldVisuals();
@@ -424,9 +366,7 @@ public sealed class CityLobbyDisplay : MonoBehaviour
 
         if (!IsGameInProgress())
         {
-            return runner.IsSharedModeMasterClient &&
-                PlayerJoinCourt.CanStartGame &&
-                !startRequestPending;
+            return runner.IsSharedModeMasterClient && !startRequestPending;
         }
 
         return localPlayer.PlayerRole == SquareRole.Spectator &&
@@ -447,7 +387,6 @@ public sealed class CityLobbyDisplay : MonoBehaviour
         float progress = Mathf.Clamp01(holdTimer / HoldConfirmDuration);
         if (holdProgressRing != null)
             holdProgressRing.fillAmount = progress;
-
         if (holdBadgeTransform != null)
             holdBadgeTransform.localScale = Vector3.one * (1f + progress * 0.08f);
 
@@ -479,6 +418,8 @@ public sealed class CityLobbyDisplay : MonoBehaviour
             if (displayVisible)
                 PlaceInFrontOfViewer();
             displayCanvas.enabled = displayVisible;
+            if (primaryPressed)
+                holdMustRelease = true;
         }
         toggleButtonWasPressed = secondaryPressed;
 
@@ -573,11 +514,7 @@ public sealed class CityLobbyDisplay : MonoBehaviour
             if (runner.IsSharedModeMasterClient)
             {
                 showActionPrompt = true;
-                actionLabel = startRequestPending
-                    ? "STARTING GAME"
-                    : PlayerJoinCourt.CanStartGame
-                        ? "HOLD TO START GAME"
-                        : "WAITING FOR PLAYERS";
+                actionLabel = "TO START GAME";
                 status = startRequestPending
                     ? "STARTING GAME"
                     : PlayerJoinCourt.CanStartGame
@@ -602,7 +539,7 @@ public sealed class CityLobbyDisplay : MonoBehaviour
         else
         {
             showActionPrompt = true;
-            actionLabel = "HOLD TO JOIN GAME";
+            actionLabel = "TO JOIN GAME";
             status = queueRequestPending ? "REQUESTING NEXT ROUND" : "MATCH IN PROGRESS";
         }
 
@@ -690,6 +627,76 @@ public static class ControllerButtonPromptUI
         Vector2 anchorMin,
         Vector2 anchorMax)
     {
+        return CreateInternal(
+            parent,
+            prefix,
+            buttonLabel,
+            suffix,
+            bodyFont,
+            bodyMaterial,
+            buttonFont,
+            buttonMaterial,
+            fontSize,
+            badgeSize,
+            anchorMin,
+            anchorMax,
+            out _,
+            out _,
+            out _);
+    }
+
+    public static RectTransform CreateHoldPrompt(
+        Transform parent,
+        string prefix,
+        string buttonLabel,
+        string suffix,
+        TMP_FontAsset bodyFont,
+        Material bodyMaterial,
+        TMP_FontAsset buttonFont,
+        Material buttonMaterial,
+        float fontSize,
+        float badgeSize,
+        Vector2 anchorMin,
+        Vector2 anchorMax,
+        out Image progressRing,
+        out Transform badgeTransform,
+        out TMP_Text suffixLabel)
+    {
+        return CreateInternal(
+            parent,
+            prefix,
+            buttonLabel,
+            suffix,
+            bodyFont,
+            bodyMaterial,
+            buttonFont,
+            buttonMaterial,
+            fontSize,
+            badgeSize,
+            anchorMin,
+            anchorMax,
+            out progressRing,
+            out badgeTransform,
+            out suffixLabel);
+    }
+
+    private static RectTransform CreateInternal(
+        Transform parent,
+        string prefix,
+        string buttonLabel,
+        string suffix,
+        TMP_FontAsset bodyFont,
+        Material bodyMaterial,
+        TMP_FontAsset buttonFont,
+        Material buttonMaterial,
+        float fontSize,
+        float badgeSize,
+        Vector2 anchorMin,
+        Vector2 anchorMax,
+        out Image progressRing,
+        out Transform badgeTransform,
+        out TMP_Text suffixLabel)
+    {
         GameObject rowObject = new GameObject(
             "Controller Button Prompt",
             typeof(RectTransform),
@@ -711,12 +718,24 @@ public static class ControllerButtonPromptUI
         layout.spacing = 10f;
 
         CreateLabel(rowObject.transform, "Prompt Prefix", prefix, bodyFont, bodyMaterial, fontSize);
-        CreateBadge(rowObject.transform, buttonLabel, buttonFont, buttonMaterial, badgeSize);
-        CreateLabel(rowObject.transform, "Prompt Suffix", suffix, bodyFont, bodyMaterial, fontSize);
+        badgeTransform = CreateBadge(
+            rowObject.transform,
+            buttonLabel,
+            buttonFont,
+            buttonMaterial,
+            badgeSize,
+            out progressRing);
+        suffixLabel = CreateLabel(
+            rowObject.transform,
+            "Prompt Suffix",
+            suffix,
+            bodyFont,
+            bodyMaterial,
+            fontSize);
         return rowRect;
     }
 
-    private static void CreateLabel(
+    private static TMP_Text CreateLabel(
         Transform parent,
         string objectName,
         string text,
@@ -735,14 +754,16 @@ public static class ControllerButtonPromptUI
         label.textWrappingMode = TextWrappingModes.NoWrap;
         label.raycastTarget = false;
         ApplyFont(label, font, material);
+        return label;
     }
 
-    private static void CreateBadge(
+    private static Transform CreateBadge(
         Transform parent,
         string buttonLabel,
         TMP_FontAsset font,
         Material material,
-        float badgeSize)
+        float badgeSize,
+        out Image progressRing)
     {
         GameObject badgeObject = new GameObject(
             "Button Badge",
@@ -761,6 +782,26 @@ public static class ControllerButtonPromptUI
         ring.sprite = GetCircleSprite();
         ring.color = new Color(0.22f, 0.74f, 0.97f, 1f);
         ring.raycastTarget = false;
+
+        GameObject progressObject = new GameObject(
+            "Hold Progress Ring",
+            typeof(RectTransform),
+            typeof(Image));
+        progressObject.transform.SetParent(badgeObject.transform, false);
+        RectTransform progressRect = (RectTransform)progressObject.transform;
+        progressRect.anchorMin = Vector2.zero;
+        progressRect.anchorMax = Vector2.one;
+        progressRect.offsetMin = Vector2.zero;
+        progressRect.offsetMax = Vector2.zero;
+        progressRing = progressObject.GetComponent<Image>();
+        progressRing.sprite = ring.sprite;
+        progressRing.type = Image.Type.Filled;
+        progressRing.fillMethod = Image.FillMethod.Radial360;
+        progressRing.fillOrigin = (int)Image.Origin360.Top;
+        progressRing.fillClockwise = true;
+        progressRing.fillAmount = 0f;
+        progressRing.color = new Color(0.48f, 0.88f, 1f, 1f);
+        progressRing.raycastTarget = false;
 
         GameObject centerObject = new GameObject(
             "Badge Center",
@@ -795,6 +836,7 @@ public static class ControllerButtonPromptUI
         label.textWrappingMode = TextWrappingModes.NoWrap;
         label.raycastTarget = false;
         ApplyFont(label, font, material);
+        return badgeObject.transform;
     }
 
     private static void ApplyFont(TMP_Text text, TMP_FontAsset font, Material material)
