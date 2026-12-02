@@ -3,6 +3,7 @@ using Fusion;
 using UnityEngine;
 using UnityEngine.Animations.Rigging;
 using Unity.XR.CoreUtils;
+using UnityEngine.XR;
 #if UNITY_EDITOR
 using UnityEngine.XR.Interaction.Toolkit.Inputs.Simulation;
 #endif
@@ -87,6 +88,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
 
     private BallHandMarker[] handMarkers;
     private Collider[] bodyColliders;
+    private static readonly List<XRInputSubsystem> inputSubsystems = new List<XRInputSubsystem>();
     private Camera rigCamera;
     private Renderer squareHeadRenderer;
     private Material squareHeadMaterial;
@@ -354,6 +356,9 @@ public class FourSquareFusionPlayer : NetworkBehaviour
             NetworkRole = (int)SquareRole.Spectator;
             CaptureLocalPose();
         }
+
+        if (HasLocalAuthority)
+            UpdateCameraOffsetHeight();
 
         ConfigureRigForAuthority();
         if (HasLocalAuthority)
@@ -1352,6 +1357,8 @@ public class FourSquareFusionPlayer : NetworkBehaviour
 
         if (!isLocal) return;
 
+        UpdateCameraOffsetHeight();
+
         bool showTrackedHands = HasXRTracking();
         foreach (BallHandMarker handMarker in handMarkers)
         {
@@ -1361,6 +1368,38 @@ public class FourSquareFusionPlayer : NetworkBehaviour
                 handMarker.SetTrackingActive(showTrackedHands);
             }
         }
+    }
+
+    private void UpdateCameraOffsetHeight()
+    {
+        if (xrOrigin == null || xrOrigin.CameraFloorOffsetObject == null) return;
+
+        float offsetHeight = xrOrigin.CameraYOffset;
+        SubsystemManager.GetSubsystems(inputSubsystems);
+        foreach (XRInputSubsystem inputSubsystem in inputSubsystems)
+        {
+            if (inputSubsystem == null || !inputSubsystem.running) continue;
+
+            TrackingOriginModeFlags trackingOriginMode = inputSubsystem.GetTrackingOriginMode();
+            if (trackingOriginMode == TrackingOriginModeFlags.Floor)
+            {
+                offsetHeight = 0f;
+                break;
+            }
+
+            if (trackingOriginMode == TrackingOriginModeFlags.Device
+                || trackingOriginMode == TrackingOriginModeFlags.Unbounded)
+            {
+                break;
+            }
+        }
+
+        Transform offsetTransform = xrOrigin.CameraFloorOffsetObject.transform;
+        Vector3 localPosition = offsetTransform.localPosition;
+        if (Mathf.Approximately(localPosition.y, offsetHeight)) return;
+
+        localPosition.y = offsetHeight;
+        offsetTransform.localPosition = localPosition;
     }
 
     private void CreateCityLobbyDisplay()
