@@ -1,9 +1,12 @@
+using System;
 using System.Linq;
 using Fusion;
 using TMPro;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using UnityEngine.XR;
+using Keyboard = UnityEngine.InputSystem.Keyboard;
 
 [DisallowMultipleComponent]
 public sealed class CityLobbyDisplay : MonoBehaviour
@@ -12,6 +15,7 @@ public sealed class CityLobbyDisplay : MonoBehaviour
     private const float PlacementDistance = 1.4f;
     private const float VerticalOffset = -0.25f;
     private const float HoldConfirmDuration = 1.1f;
+    private const float ExitHoldDuration = 2f;
 
     private TMP_Text roomCodeLabelText;
     private TMP_Text roomCodeText;
@@ -19,6 +23,8 @@ public sealed class CityLobbyDisplay : MonoBehaviour
     private TMP_Text statusText;
     private TMP_Text actionPromptText;
     private Image holdProgressRing;
+    private GameObject exitHoldDisplay;
+    private Image exitHoldProgress;
     private Transform holdBadgeTransform;
     private FourSquareFusionPlayer localPlayer;
     private Transform viewTransform;
@@ -29,6 +35,7 @@ public sealed class CityLobbyDisplay : MonoBehaviour
     private float queueRequestDeadline;
     private float transientStatusDeadline;
     private float holdTimer;
+    private float exitHoldTimer;
     private float confirmationFlashDeadline;
     private string transientStatus;
     private bool displayVisible = true;
@@ -37,6 +44,8 @@ public sealed class CityLobbyDisplay : MonoBehaviour
     private bool startRequestPending;
     private bool queueRequestPending;
     private bool queuedForNextRound;
+    private bool exitRequested;
+    private bool exitHoldMustRelease;
 
     public void Initialize(
         Transform head,
@@ -171,8 +180,48 @@ public sealed class CityLobbyDisplay : MonoBehaviour
             new Vector2(0.04f, 0.015f),
             new Vector2(0.96f, 0.15f));
 
+        CreateExitHoldDisplay(eventCamera, bodyFont, bodyMaterial, emphasisFont, emphasisMaterial);
         PlaceInFrontOfViewer();
         UpdateStatus();
+    }
+
+    private void CreateExitHoldDisplay(
+        Camera camera,
+        TMP_FontAsset bodyFont,
+        Material bodyMaterial,
+        TMP_FontAsset emphasisFont,
+        Material emphasisMaterial)
+    {
+        exitHoldDisplay = new GameObject("Local Exit Hold Progress", typeof(RectTransform), typeof(Canvas));
+        exitHoldDisplay.transform.localScale = Vector3.one * 0.0012f;
+        Canvas canvas = exitHoldDisplay.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.WorldSpace;
+        canvas.worldCamera = camera;
+        canvas.sortingOrder = 111;
+        RectTransform rect = (RectTransform)exitHoldDisplay.transform;
+        rect.sizeDelta = new Vector2(400f, 80f);
+
+        Image background = CreateImage("Exit Background", exitHoldDisplay.transform);
+        background.color = new Color(0.035f, 0.055f, 0.085f, 0.95f);
+        ControllerButtonPromptUI.CreateHoldPrompt(
+            exitHoldDisplay.transform, "HOLD", "B", "TO EXIT",
+            bodyFont, bodyMaterial, emphasisFont, emphasisMaterial,
+            24f, 45f, Vector2.zero, Vector2.one,
+            out exitHoldProgress, out _, out _);
+        exitHoldDisplay.SetActive(false);
+    }
+
+    private void OnDestroy()
+    {
+        if (exitHoldDisplay != null)
+            Destroy(exitHoldDisplay);
+    }
+
+    private void OnDisable()
+    {
+        exitHoldTimer = 0f;
+        if (exitHoldDisplay != null)
+            exitHoldDisplay.SetActive(false);
     }
 
     private static Image CreateImage(string objectName, Transform parent)
@@ -423,6 +472,8 @@ public sealed class CityLobbyDisplay : MonoBehaviour
         }
         toggleButtonWasPressed = secondaryPressed;
 
+        Keyboard keyboard = Keyboard.current;
+        UpdateExitHold(secondaryPressed || (keyboard != null && keyboard.bKey.isPressed));
         UpdateHoldInput(primaryPressed);
         if (actionPromptText != null &&
             actionPromptText.transform.parent.gameObject.activeSelf &&
@@ -438,6 +489,76 @@ public sealed class CityLobbyDisplay : MonoBehaviour
 
         nextRefreshTime = Time.unscaledTime + RefreshInterval;
         UpdateStatus();
+    }
+
+    private void UpdateExitHold(bool held)
+    {
+        if (exitRequested || exitHoldDisplay == null)
+            return;
+
+        if (!held)
+        {
+            exitHoldTimer = 0f;
+            exitHoldMustRelease = false;
+            exitHoldProgress.fillAmount = 0f;
+            exitHoldDisplay.SetActive(false);
+            return;
+        }
+
+        if (exitHoldMustRelease)
+            return;
+
+        exitHoldTimer = Mathf.Min(ExitHoldDuration, exitHoldTimer + Time.unscaledDeltaTime);
+        exitHoldProgress.fillAmount = exitHoldTimer / ExitHoldDuration;
+        exitHoldDisplay.SetActive(true);
+        if (viewTransform != null)
+        {
+            Vector3 forward = Vector3.ProjectOnPlane(viewTransform.forward, Vector3.up);
+            if (forward.sqrMagnitude < 0.0001f)
+                forward = Vector3.forward;
+            forward.Normalize();
+            Vector3 position = viewTransform.position + forward * PlacementDistance +
+                Vector3.up * (VerticalOffset - 0.38f);
+            exitHoldDisplay.transform.SetPositionAndRotation(
+                position, Quaternion.LookRotation(forward, Vector3.up));
+        }
+
+        if (exitHoldTimer >= ExitHoldDuration)
+        {
+            exitRequested = true;
+            exitHoldMustRelease = true;
+            exitHoldDisplay.SetActive(false);
+            LeaveSessionAndLoadEndScene();
+        }
+    }
+
+    private async void LeaveSessionAndLoadEndScene()
+    {
+        try
+        {
+            const string endScenePath = "Assets/Scenes/EndScene.unity";
+            int sceneIndex = SceneUtility.GetBuildIndexByScenePath(endScenePath);
+            if (sceneIndex < 0)
+            {
+                Debug.LogError($"End scene '{endScenePath}' is not enabled in Build Settings.", this);
+                exitRequested = false;
+                return;
+            }
+
+            MultiplayerRoomManager roomManager = MultiplayerRoomManager.Instance;
+            if (roomManager != null && roomManager.IsConnected)
+                await roomManager.LeaveRoom();
+            else if (FourSquareFusionSession.Instance != null)
+                await FourSquareFusionSession.Instance.DisconnectAsync();
+
+            SceneManager.LoadScene(sceneIndex);
+        }
+        catch (Exception exception)
+        {
+            Debug.LogException(exception);
+            if (this != null)
+                exitRequested = false;
+        }
     }
 
     private void PlaceInFrontOfViewer()

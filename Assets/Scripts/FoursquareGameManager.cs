@@ -270,7 +270,8 @@ public sealed class FoursquareGameManager : MonoBehaviour
 
         if (targetSquareIndex < 0 || targetSquareIndex >= FoursquareCourt.SquareCount)
         {
-            EliminateForFault(hitterRole, "The player hit the ball out of bounds.");
+            if (EliminateForFault(hitterRole, "The player hit the ball out of bounds."))
+                networkBall?.NotifyOutOfBoundsHaptic(hitterRole);
             return false;
         }
 
@@ -327,7 +328,8 @@ public sealed class FoursquareGameManager : MonoBehaviour
         SquareRole responsibleRole = IsActiveRole(lastPlayerRole)
             ? lastPlayerRole
             : lastBouncedRole;
-        EliminateForFault(responsibleRole, "The ball left the court.");
+        if (EliminateForFault(responsibleRole, "The ball left the court."))
+            networkBall?.NotifyOutOfBoundsHaptic(responsibleRole);
     }
 
     public void ApplyNetworkState(int stateValue)
@@ -361,7 +363,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
         court?.TeleportAllPlayersToAssignedQuadrants();
     }
 
-    private void EliminateForFault(SquareRole role, string reason)
+    private bool EliminateForFault(SquareRole role, string reason)
     {
         if (Time.frameCount == lastEliminationFrame ||
             !HasGameplayAuthority ||
@@ -370,13 +372,13 @@ public sealed class FoursquareGameManager : MonoBehaviour
         {
             if (!IsActiveRole(role) || gameStateManager == null)
                 Debug.LogWarning($"Cannot apply Four Square fault: {reason} Responsible role={role}.", this);
-            return;
+            return false;
         }
 
         lastEliminationFrame = Time.frameCount;
         Debug.LogWarning($"[FourSquare] RULE VIOLATION: {reason} Eliminating role {role}.", this);
         if (!gameStateManager.EliminatePlayer(role))
-            return;
+            return false;
 
         CaptureRankingSnapshot();
         OnPlayerEliminated?.Invoke(role);
@@ -392,6 +394,8 @@ public sealed class FoursquareGameManager : MonoBehaviour
                 $"the ball is reset for the King serve at {networkBall.transform.position}.",
                 networkBall);
         }
+
+        return true;
     }
 
     private void HandleEmptySquareDoubleBounce(string squareName)

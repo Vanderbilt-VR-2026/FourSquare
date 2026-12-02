@@ -232,14 +232,14 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
             return;
         }
 
-        GetLocalPlayerSpawn(out Vector3 playerPosition, out Quaternion playerRotation);
         NetworkRunner spawningRunner = runner;
         playerSpawnInProgressRunner = spawningRunner;
+        GetLocalPlayerSpawn(out Vector3 playerPosition, out Quaternion playerRotation);
         try
         {
             NetworkObject spawnedPlayer = await spawningRunner.SpawnAsync(
                 playerPrefab, playerPosition, playerRotation, spawningRunner.LocalPlayer);
-            if (spawningRunner != runner || !spawningRunner.IsRunning)
+            if (this == null || spawningRunner == null || spawningRunner != runner || !spawningRunner.IsRunning)
                 return;
 
             if (spawnedPlayer == null)
@@ -265,7 +265,7 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
         }
         finally
         {
-            if (playerSpawnInProgressRunner == spawningRunner)
+            if (this != null && playerSpawnInProgressRunner == spawningRunner)
                 playerSpawnInProgressRunner = null;
         }
     }

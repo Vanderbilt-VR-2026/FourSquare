@@ -162,6 +162,12 @@ public class NetworkBallController : NetworkBehaviour
         new Dictionary<SquareRole, float>();
     private readonly HashSet<BallHandMarker> handsWithTriangleHitEffect =
         new HashSet<BallHandMarker>();
+    private PlayerRef pendingHitterPlayer = PlayerRef.None;
+    private SquareRole pendingHitterRole = SquareRole.Spectator;
+    private BallHandSide pendingHitterHand;
+    private PlayerRef lastHitterPlayer = PlayerRef.None;
+    private SquareRole lastHitterRole = SquareRole.Spectator;
+    private BallHandSide lastHitterHand;
 
     public bool HasGameplayAuthority =>
         Object == null || !Object.IsValid || Object.HasStateAuthority;
@@ -1236,14 +1242,17 @@ public class NetworkBallController : NetworkBehaviour
         {
             TryLaunchAuthoritative(
                 strikeOrigin, strikeDirection, strikeSpeed, launchingSquare, hitterRole,
-                isPhysicalHandStrike: false);
+                isPhysicalHandStrike: false,
+                hitterPlayer: PlayerRef.None,
+                hitterHand: BallHandSide.Unknown);
         }
         else if (Object != null && Object.IsValid)
         {
             PlayBallHitSound();
             RPC_RequestHit(
                 strikeOrigin, strikeDirection, strikeSpeed, launchingSquare, (int)hitterRole,
-                isPhysicalHandStrike: false);
+                isPhysicalHandStrike: false,
+                hitterHand: (int)BallHandSide.Unknown);
         }
     }
 
@@ -1253,7 +1262,9 @@ public class NetworkBallController : NetworkBehaviour
         float strikeSpeed,
         int launchingSquare,
         SquareRole hitterRole,
-        bool isPhysicalHandStrike)
+        bool isPhysicalHandStrike,
+        PlayerRef hitterPlayer,
+        BallHandSide hitterHand)
     {
         if (courtTargetManager == null)
             courtTargetManager = FindFirstObjectByType<CourtTargetManager>();
@@ -1269,10 +1280,7 @@ public class NetworkBallController : NetworkBehaviour
             launchingSquare, strikeOrigin, strikeDirection, strikeSpeed, out selection);
 
         FoursquareGameManager gameManager = FoursquareGameManager.Instance;
-        bool rulesActive = gameManager != null &&
-                           GameStateManager.Instance != null &&
-                           GameStateManager.Instance.HasGameStarted &&
-                           gameManager.CurrentState != FoursquareGameState.WaitingToStart;
+        bool rulesActive = AreRulesActive();
 
         if (hitterRole == SquareRole.Spectator)
         {
@@ -1329,16 +1337,41 @@ public class NetworkBallController : NetworkBehaviour
                     this);
                 return false;
             }
+
+            if (isPhysicalHandStrike)
+            {
+                pendingHitterPlayer = hitterPlayer;
+                pendingHitterRole = hitterRole;
+                pendingHitterHand = hitterHand;
+            }
+
             if (isServe)
             {
                 if (!gameManager.TryBeginServe(hitterRole))
+                {
+                    ClearPendingHitter();
                     return false;
+                }
             }
             else if (!foursquareBall.RegisterPlayerHit(
                          hitterRole, targetFound ? selection.targetSquare : -1))
             {
+                ClearPendingHitter();
                 return false;
             }
+        }
+
+        if (isPhysicalHandStrike)
+        {
+            lastHitterPlayer = hitterPlayer;
+            lastHitterRole = hitterRole;
+            lastHitterHand = hitterHand;
+            PlayBallHaptic(lastHitterPlayer, lastHitterHand, isOutHaptic: false);
+            ClearPendingHitter();
+        }
+        else
+        {
+            ClearLastHitter();
         }
 
         if (targetFound)
@@ -1391,6 +1424,8 @@ public class NetworkBallController : NetworkBehaviour
         FourSquareFusionPlayer handOwner =
             hand.GetComponentInParent<FourSquareFusionPlayer>();
         if (IsNetworked && (handOwner == null || !handOwner.IsLocallyOwned))
+            return;
+        if (IsNetworked && AreRulesActive() && hand.PlayerRole == SquareRole.Spectator)
             return;
 
         Vector3 handVel = hand.Velocity;
@@ -1445,7 +1480,8 @@ public class NetworkBallController : NetworkBehaviour
             ? hand.PlayerRole
             : GetLocalPlayerRole(currentSquare);
 
-        EmitTriangleHitEffectForContact(hand, hitterRole, transform.position, -contactNormal);
+        EmitTriangleHitEffectForContact(
+            hand, hitterRole, currentSquare, transform.position, -contactNormal);
 
         if (lastHitTimes.TryGetValue(hand, out float lastHitTime)
             && Time.time < lastHitTime + hitCooldown)
@@ -1463,14 +1499,17 @@ public class NetworkBallController : NetworkBehaviour
         {
             TryLaunchAuthoritative(
                 transform.position, strikeDirection, strikeSpeed, currentSquare, hitterRole,
-                isPhysicalHandStrike: true);
+                isPhysicalHandStrike: true,
+                hitterPlayer: handOwner != null ? handOwner.AuthorityPlayer : PlayerRef.None,
+                hitterHand: hand.HandSide);
         }
         else if (Object != null && Object.IsValid)
         {
             PlayBallHitSound();
             RPC_RequestHit(
                 transform.position, strikeDirection, strikeSpeed, currentSquare, (int)hitterRole,
-                isPhysicalHandStrike: true);
+                isPhysicalHandStrike: true,
+                hitterHand: (int)hand.HandSide);
         }
     }
 
@@ -1479,6 +1518,7 @@ public class NetworkBallController : NetworkBehaviour
         Vector3 ballCenter,
         Vector3 impactDirection,
         int hitterRole,
+        int launchingSquare,
         RpcInfo info = default)
     {
         if (!HasGameplayAuthority || !IsFinite(ballCenter) || !IsFinite(impactDirection))
@@ -1486,9 +1526,9 @@ public class NetworkBallController : NetworkBehaviour
 
         if (!System.Enum.IsDefined(typeof(SquareRole), hitterRole) ||
             hitterRole == (int)SquareRole.Spectator ||
-            !IsPlayerAuthorizedForRole(info.Source, (SquareRole)hitterRole))
+            !IsPlayerAuthorizedForRole(info.Source, (SquareRole)hitterRole, launchingSquare))
         {
-            Debug.LogWarning($"Ignoring ball-hit splash request with invalid player role {hitterRole}.", this);
+            Debug.LogWarning($"Ignoring triangle-hit request with invalid player role {hitterRole}.", this);
             return;
         }
 
@@ -1503,6 +1543,7 @@ public class NetworkBallController : NetworkBehaviour
         int launchingSquare,
         int hitterRole,
         bool isPhysicalHandStrike,
+        int hitterHand,
         RpcInfo info = default)
     {
         if (!HasGameplayAuthority)
@@ -1510,20 +1551,94 @@ public class NetworkBallController : NetworkBehaviour
 
         if (!System.Enum.IsDefined(typeof(SquareRole), hitterRole) ||
             hitterRole == (int)SquareRole.Spectator ||
-            !IsPlayerAuthorizedForRole(info.Source, (SquareRole)hitterRole))
+            !IsPlayerAuthorizedForRole(info.Source, (SquareRole)hitterRole, launchingSquare))
         {
             Debug.LogWarning($"Ignoring ball-hit request with invalid player role {hitterRole}.", this);
             return;
         }
 
+        BallHandSide handSide = (BallHandSide)hitterHand;
+        if (isPhysicalHandStrike &&
+            (handSide != BallHandSide.Left && handSide != BallHandSide.Right))
+        {
+            Debug.LogWarning($"Ignoring physical hit with invalid hand side {hitterHand}.", this);
+            return;
+        }
+
         TryLaunchAuthoritative(
             strikeOrigin, strikeDirection, strikeSpeed, launchingSquare, (SquareRole)hitterRole,
-            isPhysicalHandStrike);
+            isPhysicalHandStrike, info.Source, handSide);
+    }
+
+    public void NotifyOutOfBoundsHaptic(SquareRole responsibleRole)
+    {
+        if (!HasGameplayAuthority)
+            return;
+
+        PlayerRef hitterPlayer;
+        BallHandSide hitterHand;
+        if (pendingHitterPlayer.IsValid && pendingHitterRole == responsibleRole)
+        {
+            hitterPlayer = pendingHitterPlayer;
+            hitterHand = pendingHitterHand;
+        }
+        else if (lastHitterPlayer.IsValid && lastHitterRole == responsibleRole)
+        {
+            hitterPlayer = lastHitterPlayer;
+            hitterHand = lastHitterHand;
+        }
+        else
+        {
+            return;
+        }
+
+        PlayBallHaptic(hitterPlayer, hitterHand, isOutHaptic: true);
+        ClearLastHitter();
+        ClearPendingHitter();
+    }
+
+    private void PlayBallHaptic(PlayerRef hitterPlayer, BallHandSide hitterHand, bool isOutHaptic)
+    {
+        if (!hitterPlayer.IsValid ||
+            (hitterHand != BallHandSide.Left && hitterHand != BallHandSide.Right))
+        {
+            return;
+        }
+
+        FourSquareFusionPlayer[] players =
+            FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
+        foreach (FourSquareFusionPlayer player in players)
+        {
+            if (player != null && player.AuthorityPlayer == hitterPlayer)
+            {
+                player.RPC_PlayBallHaptic((int)hitterHand, isOutHaptic);
+                return;
+            }
+        }
+
+        Debug.LogWarning(
+            $"Could not find the player for a {(isOutHaptic ? "out" : "hit")} haptic (player {hitterPlayer}).",
+            this);
+    }
+
+    private void ClearPendingHitter()
+    {
+        pendingHitterPlayer = PlayerRef.None;
+        pendingHitterRole = SquareRole.Spectator;
+        pendingHitterHand = BallHandSide.Unknown;
+    }
+
+    private void ClearLastHitter()
+    {
+        lastHitterPlayer = PlayerRef.None;
+        lastHitterRole = SquareRole.Spectator;
+        lastHitterHand = BallHandSide.Unknown;
     }
 
     private void EmitTriangleHitEffectForContact(
         BallHandMarker hand,
         SquareRole hitterRole,
+        int launchingSquare,
         Vector3 ballCenter,
         Vector3 impactDirection)
     {
@@ -1533,7 +1648,7 @@ public class NetworkBallController : NetworkBehaviour
         if (HasGameplayAuthority)
             ShowTriangleHitEffect(ballCenter, impactDirection);
         else if (IsNetworked)
-            RPC_RequestTriangleHit(ballCenter, impactDirection, (int)hitterRole);
+            RPC_RequestTriangleHit(ballCenter, impactDirection, (int)hitterRole, launchingSquare);
     }
 
     [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
@@ -1634,13 +1749,39 @@ public class NetworkBallController : NetworkBehaviour
             GameStateManager.Instance?.ApplyNetworkGameState(false);
     }
 
-    private static bool IsPlayerAuthorizedForRole(PlayerRef source, SquareRole role)
+    private static bool AreRulesActive()
+    {
+        return FoursquareGameManager.Instance != null &&
+               GameStateManager.Instance != null &&
+               GameStateManager.Instance.HasGameStarted &&
+               FoursquareGameManager.Instance.CurrentState != FoursquareGameState.WaitingToStart;
+    }
+
+    private static bool IsPlayerAuthorizedForRole(PlayerRef source, SquareRole role, int launchingSquare)
     {
         FourSquareFusionPlayer[] players =
             FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
         foreach (FourSquareFusionPlayer player in players)
         {
             if (player != null && player.PlayerId == source.ToString())
+            {
+                return player.PlayerRole == role ||
+                    (player.PlayerRole == SquareRole.Spectator &&
+                     !AreRulesActive() &&
+                     role == FoursquareCourt.GetRoleForSquare(launchingSquare));
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsPlayerAuthorizedForRole(PlayerRef source, SquareRole role)
+    {
+        FourSquareFusionPlayer[] players =
+            FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
+        foreach (FourSquareFusionPlayer player in players)
+        {
+            if (player != null && player.AuthorityPlayer == source)
                 return player.PlayerRole == role;
         }
 

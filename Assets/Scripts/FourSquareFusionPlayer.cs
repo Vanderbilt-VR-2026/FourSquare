@@ -5,6 +5,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.Animations.Rigging;
 using Unity.XR.CoreUtils;
+using UnityEngine.XR;
 #if UNITY_EDITOR
 using UnityEngine.XR.Interaction.Toolkit.Inputs.Simulation;
 #endif
@@ -18,6 +19,12 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     [SerializeField] private Transform head;
     [SerializeField] private Transform leftHand;
     [SerializeField] private Transform rightHand;
+
+    [Header("Controller Haptics")]
+    [SerializeField, Range(0f, 1f)] private float normalHitHapticAmplitude = 0.7f;
+    [SerializeField, Min(0f)] private float normalHitHapticDuration = 0.15f;
+    [SerializeField, Range(0f, 1f)] private float outHapticAmplitude = 0.9f;
+    [SerializeField, Min(0f)] private float outHapticDuration = 0.25f;
 
     [Header("Remote Rig")]
     [SerializeField] private Renderer[] avatarRenderers;
@@ -94,18 +101,21 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         ? (SquareRole)NetworkRole
         : SquareRole.Spectator;
     public string PlayerId => HasPlayerAuthority ? PlayerAuthority.ToString() : string.Empty;
+    public PlayerRef AuthorityPlayer => PlayerAuthority;
     public string DisplayName => HasPlayerAuthority
         ? $"Player {(NetworkPlayerNumber != 0 ? NetworkPlayerNumber : PlayerAuthority.PlayerId)}"
         : "Unknown Player";
 
     private BallHandMarker[] handMarkers;
     private Collider[] bodyColliders;
+    private static readonly List<XRInputSubsystem> inputSubsystems = new List<XRInputSubsystem>();
     private Camera rigCamera;
     private Renderer squareHeadRenderer;
     private Material squareHeadMaterial;
     private int lastAppliedRole = int.MinValue;
     private bool cityLobbyDisplayInitializationStarted;
     private bool cityLobbyDisplayCreated;
+    private bool hapticWarningLogged;
     private bool HasLocalAuthority =>
         Object != null
         && Object.IsValid
@@ -165,6 +175,16 @@ public class FourSquareFusionPlayer : NetworkBehaviour
 
         rigCamera = head != null ? head.GetComponent<Camera>() : GetComponentInChildren<Camera>(true);
         handMarkers = GetComponentsInChildren<BallHandMarker>(true);
+        foreach (BallHandMarker handMarker in handMarkers)
+        {
+            if (handMarker == null) continue;
+
+            if (leftHand != null && (handMarker.transform == leftHand || handMarker.transform.IsChildOf(leftHand)))
+                handMarker.SetHandSide(BallHandSide.Left);
+            else if (rightHand != null && (handMarker.transform == rightHand || handMarker.transform.IsChildOf(rightHand)))
+                handMarker.SetHandSide(BallHandSide.Right);
+        }
+
         hasSpeedParameter = mixamoAnimator != null
             && System.Array.Exists(
                 mixamoAnimator.parameters,
@@ -946,6 +966,9 @@ public class FourSquareFusionPlayer : NetworkBehaviour
             CaptureLocalPose();
         }
 
+        if (HasLocalAuthority)
+            UpdateCameraOffsetHeight();
+
         ConfigureRigForAuthority();
         if (HasLocalAuthority && !cityLobbyDisplayInitializationStarted)
         {
@@ -1233,6 +1256,51 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     }
 
     [Rpc(RpcSources.All, RpcTargets.All)]
+    public void RPC_PlayBallHaptic(int handSideValue, bool isOutHaptic)
+    {
+        if (!HasLocalAuthority)
+            return;
+
+        if (!System.Enum.IsDefined(typeof(BallHandSide), handSideValue))
+        {
+            Debug.LogWarning($"Ignoring haptic request with invalid hand side {handSideValue}.", this);
+            return;
+        }
+
+        BallHandSide handSide = (BallHandSide)handSideValue;
+        if (handSide == BallHandSide.Unknown)
+        {
+            Debug.LogWarning("Ignoring haptic request because the hitting hand side is unknown.", this);
+            return;
+        }
+
+        XRNode node = handSide == BallHandSide.Left ? XRNode.LeftHand : XRNode.RightHand;
+        InputDevice device = InputDevices.GetDeviceAtXRNode(node);
+        if (!device.isValid ||
+            !device.TryGetHapticCapabilities(out HapticCapabilities capabilities) ||
+            !capabilities.supportsImpulse)
+        {
+            WarnHapticsUnavailable(handSide);
+            return;
+        }
+
+        float amplitude = isOutHaptic ? outHapticAmplitude : normalHitHapticAmplitude;
+        float duration = isOutHaptic ? outHapticDuration : normalHitHapticDuration;
+        if (!device.SendHapticImpulse(0u, amplitude, duration))
+            WarnHapticsUnavailable(handSide);
+    }
+
+    private void WarnHapticsUnavailable(BallHandSide handSide)
+    {
+        if (hapticWarningLogged) return;
+
+        hapticWarningLogged = true;
+        Debug.LogWarning(
+            $"The local {handSide.ToString().ToLowerInvariant()} XR controller is unavailable or does not support impulse haptics.",
+            this);
+    }
+
+    [Rpc(RpcSources.All, RpcTargets.All)]
     public void RPC_RequestGameStart(RpcInfo info = default)
     {
         if (Runner != null &&
@@ -1381,6 +1449,8 @@ public class FourSquareFusionPlayer : NetworkBehaviour
 
         if (!isLocal) return;
 
+        UpdateCameraOffsetHeight();
+
         bool showTrackedHands = HasXRTracking();
         foreach (BallHandMarker handMarker in handMarkers)
         {
@@ -1390,6 +1460,38 @@ public class FourSquareFusionPlayer : NetworkBehaviour
                 handMarker.SetTrackingActive(showTrackedHands);
             }
         }
+    }
+
+    private void UpdateCameraOffsetHeight()
+    {
+        if (xrOrigin == null || xrOrigin.CameraFloorOffsetObject == null) return;
+
+        float offsetHeight = xrOrigin.CameraYOffset;
+        SubsystemManager.GetSubsystems(inputSubsystems);
+        foreach (XRInputSubsystem inputSubsystem in inputSubsystems)
+        {
+            if (inputSubsystem == null || !inputSubsystem.running) continue;
+
+            TrackingOriginModeFlags trackingOriginMode = inputSubsystem.GetTrackingOriginMode();
+            if (trackingOriginMode == TrackingOriginModeFlags.Floor)
+            {
+                offsetHeight = 0f;
+                break;
+            }
+
+            if (trackingOriginMode == TrackingOriginModeFlags.Device
+                || trackingOriginMode == TrackingOriginModeFlags.Unbounded)
+            {
+                break;
+            }
+        }
+
+        Transform offsetTransform = xrOrigin.CameraFloorOffsetObject.transform;
+        Vector3 localPosition = offsetTransform.localPosition;
+        if (Mathf.Approximately(localPosition.y, offsetHeight)) return;
+
+        localPosition.y = offsetHeight;
+        offsetTransform.localPosition = localPosition;
     }
 
     private IEnumerator InitializeCityLobbyDisplayWhenReady()
