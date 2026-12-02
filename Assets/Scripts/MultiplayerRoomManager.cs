@@ -168,6 +168,10 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
             startingRunner = runner;
             startingRunner.ProvideInput = true;
             startingRunner.AddCallbacks(this);
+            FusionVoiceClient voiceClient = runnerObject.AddComponent<FusionVoiceClient>();
+            voiceClient.UseFusionAppSettings = true;
+            startingRunner.RemoveCallbacks(voiceClient);
+            startingRunner.AddCallbacks(voiceClient);
             // Existing Fusion scene and object management
             INetworkSceneManager sceneManager =
                 runnerObject.AddComponent<NetworkSceneManagerDefault>();
@@ -555,8 +559,10 @@ public class MultiplayerRoomManager : MonoBehaviour, INetworkRunnerCallbacks
     public void OnObjectEnterAOI(NetworkRunner callbackRunner, NetworkObject obj, PlayerRef player) { }
     public void OnInput(NetworkRunner callbackRunner, NetworkInput input) { }
     public void OnInputMissing(NetworkRunner callbackRunner, PlayerRef player, NetworkInput input) { }
-    public void OnConnectedToServer(NetworkRunner callbackRunner) { }
-    public void OnDisconnectedFromServer(NetworkRunner callbackRunner, NetDisconnectReason reason) { }
+    void INetworkRunnerCallbacks.OnConnectedToServer(NetworkRunner callbackRunner) { }
+    void INetworkRunnerCallbacks.OnDisconnectedFromServer(
+        NetworkRunner callbackRunner,
+        NetDisconnectReason reason) { }
     public void OnConnectRequest(NetworkRunner callbackRunner, NetworkRunnerCallbackArgs.ConnectRequest request, byte[] token) { }
     public void OnConnectFailed(NetworkRunner callbackRunner, NetAddress remoteAddress, NetConnectFailedReason reason) { }
     public void OnSessionListUpdated(NetworkRunner callbackRunner, List<SessionInfo> sessionList) { }

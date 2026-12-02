@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.Controls;
+using UnityEngine.Rendering;
 using Fusion;
 
 /// <summary>
@@ -18,6 +19,11 @@ public class NetworkBallController : NetworkBehaviour
 {
     public static NetworkBallController Instance { get; private set; }
 
+    [Networked] public NetworkBool NetworkGameStarted { get; set; }
+    [Networked] public int NetworkGamePhase { get; set; }
+    [Networked] public Vector3 NetworkServeAnchorPosition { get; set; }
+    [Networked] public NetworkBool NetworkPreServeNudgeActive { get; set; }
+
     [Header("Court & Physics References")]
     [SerializeField] private CourtTargetManager courtTargetManager;
     [SerializeField] private Rigidbody ballRigidbody;
@@ -25,6 +31,7 @@ public class NetworkBallController : NetworkBehaviour
     [SerializeField] private SphereCollider physicalCollider;
     [SerializeField] private NetworkTransform networkTransform;
     [SerializeField] private FoursquareBall foursquareBall;
+    [SerializeField] private Transform ballVisual;
 
     [Header("Ball Audio")]
     [SerializeField] private AudioSource ballAudioSource;
@@ -37,8 +44,27 @@ public class NetworkBallController : NetworkBehaviour
     [SerializeField] private Transform ballSpawnPoint;
     [SerializeField] private Vector3 fallbackDropPosition = new Vector3(-1.28f, 2.08f, 39.38f);
     [SerializeField] private float autoResetYThreshold = -4f;
-    [SerializeField, Min(0.1f)] private float preServeBobHeight = 0.12f;
-    [SerializeField, Min(0.1f)] private float preServeBobFrequency = 1.5f;
+    [SerializeField, Min(0.1f)] private float preServeNudgeRadius = 0.5f;
+    [SerializeField, Min(0f)] private float preServeNudgeSpeed = 2.5f;
+    [SerializeField, Min(0f)] private float preServeFloorClearance = 0.02f;
+    [SerializeField, Min(0.01f)] private float preServeNudgeRequestInterval = 0.05f;
+
+    [Header("Ball Hit Triangle Effect")]
+    [SerializeField, Range(0.75f, 0.95f)] private float impactCompressionScale = 0.84f;
+    [SerializeField, Range(1f, 1.2f)] private float impactPerpendicularScale = 1.12f;
+    [SerializeField, Min(0.01f)] private float impactDeformDuration = 0.15f;
+
+    [Header("Serve Zone Visual")]
+    [SerializeField] private Material serveZoneMaterial;
+    [SerializeField] private Color serveZoneIdleColor = new Color(1f, 1f, 1f, 0.8f);
+    [SerializeField] private Color serveZoneActiveColor = new Color(1f, 0.08f, 0.08f, 0.9f);
+    [SerializeField, Min(0f)] private float serveZoneVisualHeight = 0.03f;
+    [SerializeField, Min(0f)] private float serveZoneIdleRotationSpeed = 14f;
+    [SerializeField, Min(0f)] private float serveZoneNudgeRotationSpeed = 24f;
+    [SerializeField, Range(0f, 0.1f)] private float serveZoneIdlePulseAmplitude = 0.02f;
+    [SerializeField, Range(0f, 0.1f)] private float serveZoneNudgePulseAmplitude = 0.04f;
+    [SerializeField, Min(0f)] private float serveZoneIdlePulseFrequency = 0.8f;
+    [SerializeField, Min(0f)] private float serveZoneNudgePulseFrequency = 1.25f;
 
     [Header("Automatic Respawn")]
     [Tooltip("Delay in seconds after leaving the playable court area before the ball automatically respawns.")]
@@ -61,8 +87,51 @@ public class NetworkBallController : NetworkBehaviour
     private bool hasGroundContact;
     private bool preServeActive;
     private Vector3 preServePosition;
-    private float preServeStartTime;
+    private Vector3 preServeTargetPosition;
+    private Vector3 localServeAnchorPosition;
+    private float serveFloorHeight;
+    private BallHandMarker preServeGrabHand;
+    private Vector3 preServeGrabOffset;
+    private Vector3 lastRequestedPreServePosition;
+    private float nextPreServeNudgeRequestTime;
+    private float lastPreServeNudgeTime;
+    private bool hasRequestedPreServePosition;
+    private bool localPreServeNudgeActive;
+    private GameObject serveZoneVisual;
+    private MeshRenderer serveZoneRenderer;
+    private Mesh serveZoneMesh;
+    private Material serveZoneRuntimeMaterial;
+    private GameObject hitTriangleVisual;
+    private MeshFilter hitTriangleMeshFilter;
+    private MeshRenderer hitTriangleRenderer;
+    private Mesh hitTriangleMesh;
+    private Material hitTriangleRuntimeMaterial;
+    private Vector3[] hitTriangleVertices;
+    private Vector3 hitTriangleCenter;
+    private float hitTriangleStartRadius;
+    private float hitTriangleElapsed;
+    private bool isHitTriangleAnimating;
+    private Vector3 ballVisualRestScale;
+    private Quaternion ballVisualRestRotation;
+    private Vector3 ballVisualImpactStartScale;
+    private Quaternion ballVisualImpactStartRotation;
+    private float ballVisualImpactElapsed;
+    private bool isBallVisualDeforming;
+    private bool hasBallVisualRestPose;
+    private Camera serveZoneViewerCamera;
+    private FourSquareFusionPlayer localServeZonePlayer;
+    private float nextLocalServeZonePlayerSearchTime;
+    private float serveZoneRotationAngle;
+    private int lastServeZoneAnimationFrame = -1;
     private float lastBounceSoundTime = -100f;
+    private bool hasAppliedGameStartedState;
+    private bool lastAppliedGameStartedState;
+    private bool hasLoggedServeZoneStatus;
+    private bool lastLoggedServeZoneVisible;
+    private bool lastLoggedServeZoneNudging;
+    private bool lastLoggedServeZoneLocalKing;
+    private int lastLoggedServeZonePhase = int.MinValue;
+    private bool hasLoggedServeZonePhaseMismatch;
 
     [Header("Trajectory Arc & Bounce")]
     [Tooltip("Peak height of the arc above launch point.")]
@@ -91,6 +160,8 @@ public class NetworkBallController : NetworkBehaviour
         new Dictionary<BallHandMarker, float>();
     private readonly Dictionary<SquareRole, float> lastAuthoritativeHitTimes =
         new Dictionary<SquareRole, float>();
+    private readonly HashSet<BallHandMarker> handsWithTriangleHitEffect =
+        new HashSet<BallHandMarker>();
     private PlayerRef pendingHitterPlayer = PlayerRef.None;
     private SquareRole pendingHitterRole = SquareRole.Spectator;
     private BallHandSide pendingHitterHand;
@@ -102,17 +173,112 @@ public class NetworkBallController : NetworkBehaviour
         Object == null || !Object.IsValid || Object.HasStateAuthority;
     public bool IsNetworked => Object != null && Object.IsValid;
 
+    public void RequestJoinNextRound()
+    {
+        if (!IsNetworked || Runner == null || !Runner.IsRunning)
+        {
+            CityLobbyDisplay localDisplay = FindFirstObjectByType<CityLobbyDisplay>();
+            localDisplay?.SetJoinQueueStatus(false, false);
+            return;
+        }
+
+        if (HasGameplayAuthority)
+        {
+            HandleJoinQueueRequest(Runner.LocalPlayer);
+            return;
+        }
+
+        RPC_RequestJoinNextRound();
+    }
+
+    public void BroadcastJoinQueueStatus(
+        PlayerRef playerRef,
+        bool queued,
+        bool requestAccepted)
+    {
+        if (!HasGameplayAuthority || !IsNetworked)
+            return;
+
+        RPC_NotifyJoinQueueStatus(playerRef, queued, requestAccepted);
+    }
+
+    [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
+    private void RPC_RequestJoinNextRound(RpcInfo info = default)
+    {
+        if (!HasGameplayAuthority)
+            return;
+
+        HandleJoinQueueRequest(info.Source);
+    }
+
+    private void HandleJoinQueueRequest(PlayerRef playerRef)
+    {
+        FoursquareGameManager gameManager = FoursquareGameManager.Instance;
+        bool accepted = playerRef != PlayerRef.None &&
+            gameManager != null &&
+            gameManager.TryQueuePlayerForNextRound(playerRef);
+        RPC_NotifyJoinQueueStatus(playerRef, accepted, accepted);
+    }
+
+    [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
+    private void RPC_NotifyJoinQueueStatus(
+        PlayerRef playerRef,
+        bool queued,
+        bool requestAccepted)
+    {
+        if (Runner == null || Runner.LocalPlayer != playerRef)
+            return;
+
+        CityLobbyDisplay localDisplay = FindFirstObjectByType<CityLobbyDisplay>();
+        if (localDisplay != null)
+            localDisplay.SetJoinQueueStatus(queued, requestAccepted);
+    }
+
     public bool StartGameFromManager(bool startingRolesAssigned)
     {
         if (IsNetworked && !HasGameplayAuthority)
             return false;
 
         ResetBall();
-        GameStateManager.Instance?.ApplyNetworkGameStarted();
-        FoursquareGameManager.Instance?.ApplyNetworkState((int)FoursquareGameState.WaitingToServe);
-        if (IsNetworked)
-            RPC_NotifyGamePhase((int)FoursquareGameState.WaitingToServe);
+        SetGameStarted(true);
         return true;
+    }
+
+    public void SetGameStarted(bool started)
+    {
+        if (IsNetworked && !HasGameplayAuthority)
+        {
+            RPC_RequestGameStarted(started);
+            return;
+        }
+
+        if (IsNetworked)
+        {
+            NetworkGameStarted = started;
+            NetworkGamePhase = (int)(started
+                ? FoursquareGameState.WaitingToServe
+                : FoursquareGameState.WaitingToStart);
+        }
+
+        GameStateManager.Instance?.ApplyNetworkGameState(started);
+        if (started)
+            FoursquareGameManager.Instance?.ApplyNetworkState((int)FoursquareGameState.WaitingToServe);
+        else
+            FoursquareGameManager.Instance?.ApplyNetworkState((int)FoursquareGameState.WaitingToStart);
+
+        if (IsNetworked)
+        {
+            RPC_NotifyGamePhase((int)(started
+                ? FoursquareGameState.WaitingToServe
+                : FoursquareGameState.WaitingToStart));
+        }
+    }
+
+    [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
+    private void RPC_RequestGameStarted(NetworkBool started)
+    {
+        if (HasGameplayAuthority)
+            SetGameStarted(started);
     }
 
     private void Awake()
@@ -129,18 +295,73 @@ public class NetworkBallController : NetworkBehaviour
             networkTransform = GetComponent<NetworkTransform>();
         if (foursquareBall == null)
             foursquareBall = GetComponent<FoursquareBall>();
+        if (ballVisual == null)
+        {
+            Transform visualChild = transform.Find("BallVisual");
+            if (visualChild == null)
+            {
+                MeshRenderer childRenderer = GetComponentInChildren<MeshRenderer>(true);
+                if (childRenderer != null && childRenderer.transform != transform)
+                    visualChild = childRenderer.transform;
+            }
+
+            ballVisual = visualChild;
+        }
+        if (ballVisual != null)
+        {
+            ballVisualRestScale = ballVisual.localScale;
+            ballVisualRestRotation = ballVisual.localRotation;
+            hasBallVisualRestPose = true;
+        }
+        else
+        {
+            Debug.LogWarning("Ball impact squash requires a visual mesh child; the physics root will not be scaled.", this);
+        }
 
         if (ballAudioSource == null)
             ballAudioSource = GetComponent<AudioSource>();
 
         ConfigureColliders();
         FindSpawnPointReference();
+        CreateServeZoneIndicator();
+        CreateHitTriangleVisual();
+    }
+
+    private void OnEnable()
+    {
+        if (Instance == null)
+            Instance = this;
+    }
+
+    private void OnDisable()
+    {
+        if (Instance == this)
+            Instance = null;
+        handsWithTriangleHitEffect.Clear();
+        if (hitTriangleVisual != null)
+            hitTriangleVisual.SetActive(false);
+        isHitTriangleAnimating = false;
+        ResetBallVisualDeform();
+        if (serveZoneVisual != null)
+            serveZoneVisual.SetActive(false);
     }
 
     private void OnDestroy()
     {
         if (Instance == this)
             Instance = null;
+        if (serveZoneVisual != null)
+            Destroy(serveZoneVisual);
+        if (serveZoneMesh != null)
+            Destroy(serveZoneMesh);
+        if (serveZoneRuntimeMaterial != null)
+            Destroy(serveZoneRuntimeMaterial);
+        if (hitTriangleVisual != null)
+            Destroy(hitTriangleVisual);
+        if (hitTriangleMesh != null)
+            Destroy(hitTriangleMesh);
+        if (hitTriangleRuntimeMaterial != null)
+            Destroy(hitTriangleRuntimeMaterial);
     }
 
     public override void Spawned()
@@ -152,6 +373,25 @@ public class NetworkBallController : NetworkBehaviour
         {
             ResetBall();
         }
+    }
+
+    public override void Render()
+    {
+        UpdateServeZoneIndicator();
+
+        GameStateManager manager = GameStateManager.Instance;
+        if (manager == null)
+            return;
+
+        bool gameStarted = NetworkGameStarted;
+        if (hasAppliedGameStartedState && lastAppliedGameStartedState == gameStarted)
+            return;
+
+        hasAppliedGameStartedState = true;
+        lastAppliedGameStartedState = gameStarted;
+        manager.ApplyNetworkGameState(gameStarted);
+        if (!gameStarted)
+            FoursquareGameManager.Instance?.ApplyNetworkState((int)FoursquareGameState.WaitingToStart);
     }
 
     public void IgnorePlayerBodyCollision(Collider bodyCollider)
@@ -180,8 +420,13 @@ public class NetworkBallController : NetworkBehaviour
 
         if (Object != null && Object.IsValid && Object.HasStateAuthority)
         {
-            ballRigidbody.isKinematic = false;
-            ballRigidbody.useGravity = true;
+            if (!ballRigidbody.isKinematic)
+            {
+                ballRigidbody.linearVelocity = Vector3.zero;
+                ballRigidbody.angularVelocity = Vector3.zero;
+            }
+            ballRigidbody.isKinematic = true;
+            ballRigidbody.useGravity = false;
             ballRigidbody.interpolation = RigidbodyInterpolation.None;
             ballRigidbody.collisionDetectionMode = CollisionDetectionMode.Discrete;
             ballRigidbody.linearDamping = 0f;
@@ -190,8 +435,11 @@ public class NetworkBallController : NetworkBehaviour
         else
         {
             // Proxy: disable local dynamic physics so it never fights NetworkTransform
-            ballRigidbody.linearVelocity = Vector3.zero;
-            ballRigidbody.angularVelocity = Vector3.zero;
+            if (!ballRigidbody.isKinematic)
+            {
+                ballRigidbody.linearVelocity = Vector3.zero;
+                ballRigidbody.angularVelocity = Vector3.zero;
+            }
             ballRigidbody.isKinematic = true;
             ballRigidbody.useGravity = false;
         }
@@ -216,6 +464,533 @@ public class NetworkBallController : NetworkBehaviour
         }
     }
 
+    private const int ServeZoneDotCount = 40;
+    private const float FallbackServeHeightOffset = 1.15f;
+    private const float PreServeNudgeFeedbackTimeout = 0.18f;
+    private const int HitTriangleCount = 12;
+    private const float HitTriangleDuration = 0.32f;
+    private const float HitTriangleExpansionDistance = 0.14f;
+    private const float HitTriangleLength = 0.065f;
+    private const float HitTriangleWidth = 0.055f;
+
+    private void CreateServeZoneIndicator()
+    {
+        Shader shader = serveZoneMaterial != null ? serveZoneMaterial.shader : null;
+        if (!IsSupportedServeZoneShader(shader))
+            shader = Shader.Find("Universal Render Pipeline/Unlit");
+        if (!IsSupportedServeZoneShader(shader))
+            shader = Shader.Find("Sprites/Default");
+        if (!IsSupportedServeZoneShader(shader))
+        {
+            Debug.LogError(
+                "Could not create the serve-zone visual: neither URP/Unlit nor Sprites/Default is supported.",
+                this);
+            return;
+        }
+
+        if (serveZoneMaterial != null && serveZoneMaterial.shader != shader)
+        {
+            Debug.LogWarning(
+                "The assigned serve-zone material shader is unsupported; using " + shader.name + " instead.",
+                this);
+        }
+
+        serveZoneRuntimeMaterial = serveZoneMaterial != null && serveZoneMaterial.shader == shader
+            ? new Material(serveZoneMaterial)
+            : new Material(shader);
+        ConfigureServeZoneMaterial(serveZoneRuntimeMaterial);
+        SetServeZoneMaterialColor(serveZoneIdleColor);
+
+        serveZoneVisual = new GameObject("Serve Zone Radius");
+        serveZoneVisual.layer = gameObject.layer;
+        serveZoneVisual.transform.localScale = Vector3.one;
+        MeshFilter meshFilter = serveZoneVisual.AddComponent<MeshFilter>();
+        serveZoneRenderer = serveZoneVisual.AddComponent<MeshRenderer>();
+        serveZoneRenderer.sharedMaterial = serveZoneRuntimeMaterial;
+        serveZoneRenderer.shadowCastingMode = ShadowCastingMode.Off;
+        serveZoneRenderer.receiveShadows = false;
+        serveZoneRenderer.allowOcclusionWhenDynamic = false;
+        serveZoneRenderer.enabled = true;
+        serveZoneRenderer.sortingOrder = 20;
+        serveZoneMesh = CreateServeZoneMesh();
+        meshFilter.sharedMesh = serveZoneMesh;
+        serveZoneVisual.SetActive(false);
+        Debug.Log(
+            $"Serve-zone indicator created: shader={shader.name}, layer={serveZoneVisual.layer}, " +
+            $"radius={preServeNudgeRadius:0.00}m, meshVertices={serveZoneMesh.vertexCount}.",
+            this);
+    }
+
+    private void CreateHitTriangleVisual()
+    {
+        if (serveZoneRuntimeMaterial == null)
+        {
+            Debug.LogError(
+                "Could not create the ball-hit triangle effect because the serve-zone material is unavailable.",
+                this);
+            return;
+        }
+
+        hitTriangleRuntimeMaterial = new Material(serveZoneRuntimeMaterial)
+        {
+            name = "Runtime Ball Hit Triangles"
+        };
+        ConfigureServeZoneMaterial(hitTriangleRuntimeMaterial);
+        if (hitTriangleRuntimeMaterial.HasProperty("_BaseMap"))
+            hitTriangleRuntimeMaterial.SetTexture("_BaseMap", Texture2D.whiteTexture);
+        if (hitTriangleRuntimeMaterial.HasProperty("_MainTex"))
+            hitTriangleRuntimeMaterial.SetTexture("_MainTex", Texture2D.whiteTexture);
+        SetHitTriangleAlpha(1f);
+
+        hitTriangleVisual = new GameObject("Ball Hit Triangle Ring");
+        hitTriangleVisual.layer = gameObject.layer;
+        hitTriangleVisual.transform.localScale = Vector3.one;
+        hitTriangleMeshFilter = hitTriangleVisual.AddComponent<MeshFilter>();
+        hitTriangleRenderer = hitTriangleVisual.AddComponent<MeshRenderer>();
+        hitTriangleRenderer.sharedMaterial = hitTriangleRuntimeMaterial;
+        hitTriangleRenderer.shadowCastingMode = ShadowCastingMode.Off;
+        hitTriangleRenderer.receiveShadows = false;
+        hitTriangleRenderer.allowOcclusionWhenDynamic = false;
+        hitTriangleRenderer.sortingOrder = 30;
+        hitTriangleRenderer.enabled = true;
+
+        hitTriangleMesh = new Mesh { name = "Reusable Ball Hit Triangle Ring" };
+        hitTriangleMesh.MarkDynamic();
+        hitTriangleVertices = new Vector3[HitTriangleCount * 3];
+        hitTriangleMesh.vertices = hitTriangleVertices;
+        int[] triangles = new int[HitTriangleCount * 3];
+        for (int i = 0; i < HitTriangleCount; i++)
+        {
+            int vertex = i * 3;
+            triangles[vertex] = vertex;
+            triangles[vertex + 1] = vertex + 1;
+            triangles[vertex + 2] = vertex + 2;
+        }
+
+        hitTriangleMesh.triangles = triangles;
+        hitTriangleMeshFilter.sharedMesh = hitTriangleMesh;
+        UpdateHitTriangleMesh(GetBallRadius() + HitTriangleLength * 0.5f);
+        hitTriangleMesh.RecalculateNormals();
+        hitTriangleVisual.SetActive(false);
+        Debug.Log(
+            $"Initialized reusable ball-hit triangle effect: triangles={HitTriangleCount}, " +
+            $"rendererEnabled={hitTriangleRenderer.enabled}, layer={hitTriangleVisual.layer}.",
+            this);
+    }
+
+    private void UpdateHitTriangleMesh(float radius)
+    {
+        float halfLength = HitTriangleLength * 0.5f;
+        float halfWidth = HitTriangleWidth * 0.5f;
+        for (int i = 0; i < HitTriangleCount; i++)
+        {
+            float angle = 2f * Mathf.PI * i / HitTriangleCount;
+            Vector3 radial = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f);
+            Vector3 tangent = new Vector3(-Mathf.Sin(angle), Mathf.Cos(angle), 0f);
+            Vector3 apex = radial * (radius - halfLength);
+            Vector3 baseCenter = radial * (radius + halfLength);
+            int vertex = i * 3;
+            hitTriangleVertices[vertex] = apex;
+            hitTriangleVertices[vertex + 1] = baseCenter - tangent * halfWidth;
+            hitTriangleVertices[vertex + 2] = baseCenter + tangent * halfWidth;
+        }
+
+        hitTriangleMesh.vertices = hitTriangleVertices;
+        hitTriangleMesh.RecalculateBounds();
+    }
+
+    private void PlayHitTriangleAnimation(Vector3 ballCenter)
+    {
+        if (hitTriangleVisual == null)
+            return;
+
+        hitTriangleCenter = ballCenter;
+        hitTriangleStartRadius = GetBallRadius() + HitTriangleLength * 0.5f;
+        hitTriangleElapsed = 0f;
+        isHitTriangleAnimating = true;
+        hitTriangleVisual.transform.SetPositionAndRotation(
+            hitTriangleCenter,
+            GetServeZoneFacingRotation(hitTriangleCenter));
+        UpdateHitTriangleMesh(hitTriangleStartRadius);
+        hitTriangleVisual.SetActive(true);
+        SetHitTriangleAlpha(1f);
+        Debug.Log($"[BallHitTriangle] Animation started at ball center {ballCenter}.", this);
+    }
+
+    private void UpdateHitTriangleAnimation()
+    {
+        if (!isHitTriangleAnimating || hitTriangleVisual == null)
+            return;
+
+        hitTriangleElapsed += Time.deltaTime;
+        float progress = Mathf.Clamp01(hitTriangleElapsed / HitTriangleDuration);
+        float easedExpansion = 1f - Mathf.Pow(1f - progress, 3f);
+        float radius = hitTriangleStartRadius + HitTriangleExpansionDistance * easedExpansion;
+        hitTriangleVisual.transform.SetPositionAndRotation(
+            hitTriangleCenter,
+            GetServeZoneFacingRotation(hitTriangleCenter));
+        UpdateHitTriangleMesh(radius);
+        SetHitTriangleAlpha(1f - Mathf.SmoothStep(0f, 1f, progress));
+
+        if (progress >= 1f)
+        {
+            isHitTriangleAnimating = false;
+            hitTriangleVisual.SetActive(false);
+            SetHitTriangleAlpha(1f);
+        }
+    }
+
+    private void SetHitTriangleAlpha(float alpha)
+    {
+        if (hitTriangleRuntimeMaterial == null)
+            return;
+
+        Color color = new Color(1f, 1f, 1f, alpha);
+        if (hitTriangleRuntimeMaterial.HasProperty("_BaseColor"))
+            hitTriangleRuntimeMaterial.SetColor("_BaseColor", color);
+        if (hitTriangleRuntimeMaterial.HasProperty("_Color"))
+            hitTriangleRuntimeMaterial.SetColor("_Color", color);
+    }
+
+    private Mesh CreateServeZoneMesh()
+    {
+        Mesh mesh = new Mesh { name = "Dotted Serve Radius" };
+        Vector3[] vertices = new Vector3[ServeZoneDotCount * 4];
+        int[] triangles = new int[ServeZoneDotCount * 6];
+        Vector2[] uvs = new Vector2[vertices.Length];
+        float segmentLength = 2f * Mathf.PI * preServeNudgeRadius / ServeZoneDotCount;
+        float halfLength = segmentLength * 0.24f;
+        float halfWidth = Mathf.Max(0.015f, preServeNudgeRadius * 0.035f);
+
+        for (int i = 0; i < ServeZoneDotCount; i++)
+        {
+            float angle = 2f * Mathf.PI * i / ServeZoneDotCount;
+            Vector3 radial = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f);
+            Vector3 tangent = new Vector3(-Mathf.Sin(angle), Mathf.Cos(angle), 0f);
+            Vector3 center = radial * preServeNudgeRadius;
+            int vertex = i * 4;
+            vertices[vertex] = center - tangent * halfLength - radial * halfWidth;
+            vertices[vertex + 1] = center - tangent * halfLength + radial * halfWidth;
+            vertices[vertex + 2] = center + tangent * halfLength + radial * halfWidth;
+            vertices[vertex + 3] = center + tangent * halfLength - radial * halfWidth;
+            uvs[vertex] = new Vector2(0f, 0f);
+            uvs[vertex + 1] = new Vector2(0f, 1f);
+            uvs[vertex + 2] = new Vector2(1f, 1f);
+            uvs[vertex + 3] = new Vector2(1f, 0f);
+            int triangle = i * 6;
+            triangles[triangle] = vertex;
+            triangles[triangle + 1] = vertex + 1;
+            triangles[triangle + 2] = vertex + 2;
+            triangles[triangle + 3] = vertex;
+            triangles[triangle + 4] = vertex + 2;
+            triangles[triangle + 5] = vertex + 3;
+        }
+
+        mesh.vertices = vertices;
+        mesh.uv = uvs;
+        mesh.triangles = triangles;
+        mesh.RecalculateNormals();
+        mesh.RecalculateBounds();
+        return mesh;
+    }
+
+    private static bool IsSupportedServeZoneShader(Shader shader)
+    {
+        return shader != null && shader.isSupported &&
+            (shader.name.StartsWith("Universal Render Pipeline/") ||
+             shader.name == "Sprites/Default");
+    }
+
+    private static void ConfigureServeZoneMaterial(Material material)
+    {
+        if (!material.HasProperty("_Surface"))
+            return;
+
+        material.SetFloat("_Surface", 1f);
+        material.SetFloat("_Blend", 0f);
+        material.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+        material.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+        material.SetFloat("_ZWrite", 0f);
+        if (material.HasProperty("_Cull"))
+            material.SetFloat("_Cull", (float)CullMode.Off);
+        material.SetOverrideTag("RenderType", "Transparent");
+        material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+        material.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+        material.renderQueue = (int)RenderQueue.Transparent;
+    }
+
+    private void UpdateServeZoneIndicator()
+    {
+        if (serveZoneVisual == null || serveZoneRenderer == null)
+            return;
+
+        FoursquareGameManager gameManager = FoursquareGameManager.Instance;
+        int managerPhase = gameManager != null ? (int)gameManager.CurrentState : -1;
+        int phase = IsNetworked ? NetworkGamePhase : managerPhase;
+        bool managerWaitingToServe = managerPhase == (int)FoursquareGameState.WaitingToServe;
+        bool networkWaitingToServe = IsNetworked &&
+            phase == (int)FoursquareGameState.WaitingToServe;
+        bool show = IsNetworked
+            ? networkWaitingToServe ||
+              (phase == (int)FoursquareGameState.WaitingToStart && managerWaitingToServe)
+            : managerWaitingToServe;
+        bool localKing = IsLocalKing();
+        show &= localKing;
+        bool nudging = IsPreServeNudgeActive;
+        bool phaseMismatch = IsNetworked && gameManager != null && managerPhase != phase;
+
+        if (phaseMismatch != hasLoggedServeZonePhaseMismatch)
+        {
+            if (phaseMismatch)
+            {
+                Debug.LogWarning(
+                    $"Serve-zone phase mismatch: NetworkGamePhase={phase}, " +
+                    $"FoursquareGameManager={gameManager.CurrentState}.",
+                    this);
+            }
+            hasLoggedServeZonePhaseMismatch = phaseMismatch;
+        }
+
+        if (serveZoneVisual.activeSelf != show)
+            serveZoneVisual.SetActive(show);
+
+        if (show)
+        {
+            Vector3 anchor = GetServeAnchorPosition();
+            Vector3 visualPosition = anchor + Vector3.up * serveZoneVisualHeight;
+            bool animationFrame = lastServeZoneAnimationFrame != Time.frameCount;
+            if (animationFrame)
+            {
+                float rotationSpeed = nudging
+                    ? serveZoneNudgeRotationSpeed
+                    : serveZoneIdleRotationSpeed;
+                serveZoneRotationAngle = Mathf.Repeat(
+                    serveZoneRotationAngle + rotationSpeed * Time.deltaTime,
+                    360f);
+                lastServeZoneAnimationFrame = Time.frameCount;
+            }
+
+            float pulseAmplitude = nudging
+                ? serveZoneNudgePulseAmplitude
+                : serveZoneIdlePulseAmplitude;
+            float pulseFrequency = nudging
+                ? serveZoneNudgePulseFrequency
+                : serveZoneIdlePulseFrequency;
+            float pulse = 1f + Mathf.Sin(Time.time * pulseFrequency * Mathf.PI * 2f) *
+                pulseAmplitude;
+            Quaternion facingRotation = GetServeZoneFacingRotation(visualPosition);
+            serveZoneVisual.transform.SetPositionAndRotation(
+                visualPosition,
+                facingRotation * Quaternion.AngleAxis(serveZoneRotationAngle, Vector3.forward));
+            serveZoneVisual.transform.localScale = Vector3.one * pulse;
+        }
+        else
+            serveZoneVisual.transform.localScale = Vector3.one;
+
+        Color targetColor = nudging
+            ? serveZoneActiveColor
+            : serveZoneIdleColor;
+        if (show)
+            SetServeZoneMaterialColor(targetColor);
+
+        if (!hasLoggedServeZoneStatus || phase != lastLoggedServeZonePhase ||
+            show != lastLoggedServeZoneVisible || nudging != lastLoggedServeZoneNudging ||
+            localKing != lastLoggedServeZoneLocalKing)
+        {
+            Camera viewer = GetServeZoneViewerCamera();
+            bool cameraSeesLayer = viewer != null &&
+                (viewer.cullingMask & (1 << serveZoneVisual.layer)) != 0;
+            string phaseName = System.Enum.IsDefined(typeof(FoursquareGameState), phase)
+                ? ((FoursquareGameState)phase).ToString()
+                : phase.ToString();
+            Debug.Log(
+                $"Serve-zone status: phase={phaseName}, localKing={localKing}, " +
+                $"visible={show}, nudging={nudging}, " +
+                $"activeInHierarchy={serveZoneVisual.activeInHierarchy}, " +
+                $"rendererEnabled={serveZoneRenderer.enabled}, " +
+                $"camera={(viewer != null ? viewer.name : "missing")}, " +
+                $"cameraSeesLayer={cameraSeesLayer}, position={serveZoneVisual.transform.position}.",
+                this);
+            hasLoggedServeZoneStatus = true;
+            lastLoggedServeZonePhase = phase;
+            lastLoggedServeZoneVisible = show;
+            lastLoggedServeZoneNudging = nudging;
+            lastLoggedServeZoneLocalKing = localKing;
+        }
+    }
+
+    private bool IsLocalKing()
+    {
+        if (localServeZonePlayer != null &&
+            localServeZonePlayer.isActiveAndEnabled &&
+            localServeZonePlayer.IsLocallyOwned)
+            return localServeZonePlayer.PlayerRole == SquareRole.King;
+
+        localServeZonePlayer = null;
+        if (Time.unscaledTime < nextLocalServeZonePlayerSearchTime)
+            return false;
+
+        nextLocalServeZonePlayerSearchTime = Time.unscaledTime + 0.1f;
+        FourSquareFusionPlayer[] players =
+            FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
+        foreach (FourSquareFusionPlayer player in players)
+        {
+            if (player == null || !player.isActiveAndEnabled || !player.IsLocallyOwned)
+                continue;
+
+            localServeZonePlayer = player;
+            return player.PlayerRole == SquareRole.King;
+        }
+
+        return false;
+    }
+
+    private Quaternion GetServeZoneFacingRotation(Vector3 visualPosition)
+    {
+        Camera viewer = GetServeZoneViewerCamera();
+        Vector3 towardViewer = viewer != null
+            ? viewer.transform.position - visualPosition
+            : transform.forward;
+        towardViewer.y = 0f;
+        if (towardViewer.sqrMagnitude < 0.0001f)
+            towardViewer = Vector3.forward;
+        return Quaternion.LookRotation(towardViewer.normalized, Vector3.up);
+    }
+
+    private Camera GetServeZoneViewerCamera()
+    {
+        if (serveZoneViewerCamera == null || !serveZoneViewerCamera.isActiveAndEnabled)
+            serveZoneViewerCamera = Camera.main;
+        return serveZoneViewerCamera;
+    }
+
+    private void SetServeZoneMaterialColor(Color color)
+    {
+        if (serveZoneRuntimeMaterial.HasProperty("_BaseColor"))
+            serveZoneRuntimeMaterial.SetColor("_BaseColor", color);
+        if (serveZoneRuntimeMaterial.HasProperty("_Color"))
+            serveZoneRuntimeMaterial.SetColor("_Color", color);
+    }
+
+    private bool IsPreServeNudgeActive =>
+        IsNetworked ? NetworkPreServeNudgeActive : localPreServeNudgeActive;
+
+    private void SetPreServeNudgeActive(bool active)
+    {
+        bool wasActive = IsPreServeNudgeActive;
+        if (IsNetworked)
+        {
+            if (!HasGameplayAuthority)
+                return;
+            NetworkPreServeNudgeActive = active;
+        }
+        else
+        {
+            localPreServeNudgeActive = active;
+        }
+
+        if (active)
+            lastPreServeNudgeTime = Time.time;
+        else if (wasActive && preServeActive && HasGameplayAuthority)
+            HoldBallAtCurrentPreServePosition();
+    }
+
+    private Vector3 GetServeAnchorPosition()
+    {
+        return IsNetworked ? NetworkServeAnchorPosition : localServeAnchorPosition;
+    }
+
+    private void RequestPreServeNudge(BallHandMarker hand)
+    {
+        if (preServeGrabHand != hand)
+        {
+            preServeGrabHand = hand;
+            preServeGrabOffset = transform.position - hand.transform.position;
+            hasRequestedPreServePosition = false;
+        }
+
+        Vector3 requestedPosition = hand.transform.position + preServeGrabOffset;
+        if (hasRequestedPreServePosition &&
+            (requestedPosition - lastRequestedPreServePosition).sqrMagnitude < 0.0004f)
+        {
+            return;
+        }
+
+        if (HasGameplayAuthority)
+        {
+            SetPreServeTargetPosition(requestedPosition);
+        }
+        else if (IsNetworked && Time.time >= nextPreServeNudgeRequestTime)
+        {
+            RPC_RequestPreServeNudge(requestedPosition);
+            nextPreServeNudgeRequestTime = Time.time + preServeNudgeRequestInterval;
+        }
+
+        lastRequestedPreServePosition = requestedPosition;
+        hasRequestedPreServePosition = true;
+    }
+
+    private void SetPreServeTargetPosition(Vector3 requestedPosition)
+    {
+        FoursquareGameManager gameManager = FoursquareGameManager.Instance;
+        if (!HasGameplayAuthority || !preServeActive ||
+            gameManager == null ||
+            gameManager.CurrentState != FoursquareGameState.WaitingToServe ||
+            !IsFinite(requestedPosition))
+        {
+            return;
+        }
+
+        preServeTargetPosition = ClampPreServePosition(requestedPosition);
+        SetPreServeNudgeActive(true);
+    }
+
+    [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
+    private void RPC_RequestPreServeNudge(Vector3 requestedPosition, RpcInfo info = default)
+    {
+        if (!HasGameplayAuthority ||
+            !IsPlayerAuthorizedForRole(info.Source, SquareRole.King))
+        {
+            return;
+        }
+
+        SetPreServeTargetPosition(requestedPosition);
+    }
+
+    [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
+    private void RPC_ReleasePreServeNudge(RpcInfo info = default)
+    {
+        if (!HasGameplayAuthority ||
+            !IsPlayerAuthorizedForRole(info.Source, SquareRole.King))
+        {
+            return;
+        }
+
+        SetPreServeNudgeActive(false);
+    }
+
+    private Vector3 ClampPreServePosition(Vector3 requestedPosition)
+    {
+        Vector3 anchor = GetServeAnchorPosition();
+        float radius = Mathf.Max(0.1f, preServeNudgeRadius);
+        Vector3 offset = Vector3.ClampMagnitude(requestedPosition - anchor, radius);
+        float minimumY = serveFloorHeight + GetBallRadius() + preServeFloorClearance;
+        float verticalOffset = Mathf.Clamp(
+            Mathf.Max(offset.y, minimumY - anchor.y), -radius, radius);
+        Vector3 horizontalOffset = Vector3.ProjectOnPlane(offset, Vector3.up);
+        float horizontalLimit = Mathf.Sqrt(Mathf.Max(
+            0f, radius * radius - verticalOffset * verticalOffset));
+        horizontalOffset = Vector3.ClampMagnitude(horizontalOffset, horizontalLimit);
+        return anchor + horizontalOffset + Vector3.up * verticalOffset;
+    }
+
+    private static bool IsFinite(Vector3 value)
+    {
+        return !float.IsNaN(value.x) && !float.IsInfinity(value.x)
+            && !float.IsNaN(value.y) && !float.IsInfinity(value.y)
+            && !float.IsNaN(value.z) && !float.IsInfinity(value.z);
+    }
+
     private Vector3 preCollisionVelocity;
 
     private void FixedUpdate()
@@ -228,14 +1003,60 @@ public class NetworkBallController : NetworkBehaviour
         if (!HasGameplayAuthority || !preServeActive || ballRigidbody == null)
             return;
 
-        float bob = Mathf.Abs(Mathf.Sin((Time.time - preServeStartTime) *
-                                        preServeBobFrequency * Mathf.PI * 2f)) *
-                    preServeBobHeight;
-        ballRigidbody.MovePosition(preServePosition + Vector3.up * bob);
+        if (!ballRigidbody.isKinematic)
+        {
+            ballRigidbody.linearVelocity = Vector3.zero;
+            ballRigidbody.angularVelocity = Vector3.zero;
+            ballRigidbody.isKinematic = true;
+        }
+        ballRigidbody.useGravity = false;
+
+        if (!IsPreServeNudgeActive)
+        {
+            HoldBallAtCurrentPreServePosition();
+            return;
+        }
+
+        preServePosition = Vector3.MoveTowards(
+            preServePosition,
+            preServeTargetPosition,
+            preServeNudgeSpeed * Time.fixedDeltaTime);
+        preServePosition = ClampPreServePosition(preServePosition);
+        ballRigidbody.MovePosition(preServePosition);
+    }
+
+    private void HoldBallAtCurrentPreServePosition()
+    {
+        preServePosition = transform.position;
+        preServeTargetPosition = preServePosition;
+        if (ballRigidbody == null)
+            return;
+
+        if (!ballRigidbody.isKinematic)
+        {
+            ballRigidbody.linearVelocity = Vector3.zero;
+            ballRigidbody.angularVelocity = Vector3.zero;
+            ballRigidbody.isKinematic = true;
+        }
+        ballRigidbody.useGravity = false;
+    }
+
+    private void LateUpdate()
+    {
+        UpdateServeZoneIndicator();
+        UpdateHitTriangleAnimation();
     }
 
     private void Update()
     {
+        UpdateBallVisualDeform();
+
+        if (HasGameplayAuthority && IsPreServeNudgeActive &&
+            Time.time - lastPreServeNudgeTime > PreServeNudgeFeedbackTimeout)
+        {
+            SetPreServeNudgeActive(false);
+        }
+
         // 1. Authoritative simulation updates (Master Client only)
         if (HasGameplayAuthority)
         {
@@ -329,14 +1150,30 @@ public class NetworkBallController : NetworkBehaviour
         groundSettledTimer = 0f;
         hasGroundContact = false;
         preServeActive = false;
+        preServeGrabHand = null;
+        hasRequestedPreServePosition = false;
+        localPreServeNudgeActive = false;
+        lastPreServeNudgeTime = 0f;
+        if (IsNetworked)
+            NetworkPreServeNudgeActive = false;
 
         Vector3 spawnPosition = GetSpawnPosition();
         Quaternion spawnRotation = GetSpawnRotation();
+        localServeAnchorPosition = spawnPosition;
+        FoursquareCourt court = FoursquareCourt.Instance;
+        serveFloorHeight = court != null
+            ? court.GetKingSquareFloorHeight()
+            : spawnPosition.y - FallbackServeHeightOffset;
+        if (IsNetworked)
+            NetworkServeAnchorPosition = spawnPosition;
 
         if (ballRigidbody != null)
         {
-            ballRigidbody.linearVelocity = Vector3.zero;
-            ballRigidbody.angularVelocity = Vector3.zero;
+            if (!ballRigidbody.isKinematic)
+            {
+                ballRigidbody.linearVelocity = Vector3.zero;
+                ballRigidbody.angularVelocity = Vector3.zero;
+            }
             ballRigidbody.isKinematic = true;
             ballRigidbody.useGravity = false;
             ballRigidbody.constraints = RigidbodyConstraints.None;
@@ -353,7 +1190,7 @@ public class NetworkBallController : NetworkBehaviour
         }
 
         preServePosition = spawnPosition;
-        preServeStartTime = Time.time;
+        preServeTargetPosition = spawnPosition;
         preServeActive = true;
         Physics.SyncTransforms();
         FoursquareGameManager.Instance?.PrepareForServe();
@@ -365,9 +1202,6 @@ public class NetworkBallController : NetworkBehaviour
         FoursquareCourt court = FoursquareCourt.Instance;
         if (court != null && court.TryGetKingServePose(out Vector3 servePosition, out _))
             return servePosition;
-
-        if (PlayerJoinCourt.TryGetKingBallSpawnPose(out Vector3 kingPosition, out _))
-            return kingPosition;
 
         FindSpawnPointReference();
         if (ballSpawnPoint != null)
@@ -381,9 +1215,6 @@ public class NetworkBallController : NetworkBehaviour
         FoursquareCourt court = FoursquareCourt.Instance;
         if (court != null && court.TryGetKingServePose(out _, out Quaternion serveRotation))
             return serveRotation;
-
-        if (PlayerJoinCourt.TryGetKingBallSpawnPose(out _, out Quaternion kingRotation))
-            return kingRotation;
 
         FindSpawnPointReference();
         if (ballSpawnPoint != null)
@@ -466,7 +1297,9 @@ public class NetworkBallController : NetworkBehaviour
             bool isServe = gameManager.CurrentState == FoursquareGameState.WaitingToServe;
             if (isServe)
             {
-                if (!isPhysicalHandStrike || hitterRole != gameManager.ServingRole)
+                if (!isPhysicalHandStrike ||
+                    hitterRole != gameManager.ServingRole ||
+                    strikeSpeed < minimumHandSpeed)
                 {
                     Debug.LogWarning(
                         $"[NetworkBallController] Serve hit rejected: physical={isPhysicalHandStrike}, " +
@@ -566,6 +1399,22 @@ public class NetworkBallController : NetworkBehaviour
         TryHitWithHand(other);
     }
 
+    private void OnTriggerExit(Collider other)
+    {
+        BallHandMarker hand = other.GetComponentInParent<BallHandMarker>();
+        if (hand != null)
+            handsWithTriangleHitEffect.Remove(hand);
+        if (hand == preServeGrabHand)
+        {
+            preServeGrabHand = null;
+            hasRequestedPreServePosition = false;
+            if (HasGameplayAuthority)
+                SetPreServeNudgeActive(false);
+            else if (IsNetworked)
+                RPC_ReleasePreServeNudge();
+        }
+    }
+
     private void TryHitWithHand(Collider other)
     {
         BallHandMarker hand = other.GetComponentInParent<BallHandMarker>();
@@ -579,23 +1428,33 @@ public class NetworkBallController : NetworkBehaviour
         if (IsNetworked && AreRulesActive() && hand.PlayerRole == SquareRole.Spectator)
             return;
 
-        if (lastHitTimes.TryGetValue(hand, out float lastHitTime)
-            && Time.time < lastHitTime + hitCooldown)
-        {
-            return;
-        }
-
         Vector3 handVel = hand.Velocity;
         float handSpeed = handVel.magnitude;
         Vector3 toBall = transform.position - hand.transform.position;
         float approachSpeed = toBall.sqrMagnitude > 0.0001f
             ? Vector3.Dot(handVel, toBall.normalized)
             : 0f;
+        FoursquareGameManager gameManager = FoursquareGameManager.Instance;
+        bool waitingToServe = gameManager != null
+            && gameManager.CurrentState == FoursquareGameState.WaitingToServe;
+        if (waitingToServe && hand.PlayerRole == SquareRole.King
+            && handSpeed < minimumHandSpeed)
+        {
+            RequestPreServeNudge(hand);
+            return;
+        }
+
         if (handSpeed < minimumHandSpeed || approachSpeed < minimumHandApproachSpeed)
             return;
 
         Vector3 handVelHorizontal = Vector3.ProjectOnPlane(handVel, Vector3.up);
         Vector3 handToBall = Vector3.ProjectOnPlane(toBall, Vector3.up);
+        Vector3 contactNormal = other.ClosestPoint(transform.position) - transform.position;
+        if (contactNormal.sqrMagnitude < 0.0001f)
+            contactNormal = -toBall;
+        if (contactNormal.sqrMagnitude < 0.0001f)
+            contactNormal = Vector3.up;
+        contactNormal.Normalize();
         Vector3 strikeDirection;
         if (handVelHorizontal.sqrMagnitude > 0.04f)
         {
@@ -621,6 +1480,15 @@ public class NetworkBallController : NetworkBehaviour
             ? hand.PlayerRole
             : GetLocalPlayerRole(currentSquare);
 
+        EmitTriangleHitEffectForContact(
+            hand, hitterRole, currentSquare, transform.position, -contactNormal);
+
+        if (lastHitTimes.TryGetValue(hand, out float lastHitTime)
+            && Time.time < lastHitTime + hitCooldown)
+        {
+            return;
+        }
+
         lastHitTimes[hand] = Time.time;
         Debug.Log(
             $"[NetworkBallController] Intentional hand strike detected: role={hitterRole} (handRole={hand.PlayerRole}), " +
@@ -643,6 +1511,28 @@ public class NetworkBallController : NetworkBehaviour
                 isPhysicalHandStrike: true,
                 hitterHand: (int)hand.HandSide);
         }
+    }
+
+    [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
+    private void RPC_RequestTriangleHit(
+        Vector3 ballCenter,
+        Vector3 impactDirection,
+        int hitterRole,
+        int launchingSquare,
+        RpcInfo info = default)
+    {
+        if (!HasGameplayAuthority || !IsFinite(ballCenter) || !IsFinite(impactDirection))
+            return;
+
+        if (!System.Enum.IsDefined(typeof(SquareRole), hitterRole) ||
+            hitterRole == (int)SquareRole.Spectator ||
+            !IsPlayerAuthorizedForRole(info.Source, (SquareRole)hitterRole, launchingSquare))
+        {
+            Debug.LogWarning($"Ignoring triangle-hit request with invalid player role {hitterRole}.", this);
+            return;
+        }
+
+        ShowTriangleHitEffect(ballCenter, impactDirection);
     }
 
     [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
@@ -745,16 +1635,118 @@ public class NetworkBallController : NetworkBehaviour
         lastHitterHand = BallHandSide.Unknown;
     }
 
+    private void EmitTriangleHitEffectForContact(
+        BallHandMarker hand,
+        SquareRole hitterRole,
+        int launchingSquare,
+        Vector3 ballCenter,
+        Vector3 impactDirection)
+    {
+        if (!handsWithTriangleHitEffect.Add(hand))
+            return;
+
+        if (HasGameplayAuthority)
+            ShowTriangleHitEffect(ballCenter, impactDirection);
+        else if (IsNetworked)
+            RPC_RequestTriangleHit(ballCenter, impactDirection, (int)hitterRole, launchingSquare);
+    }
+
+    [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
+    private void RPC_PlayTriangleHit(Vector3 ballCenter, Vector3 impactDirection)
+    {
+        if (!IsFinite(ballCenter) || !IsFinite(impactDirection))
+            return;
+
+        ApplyBallImpactSquash(impactDirection);
+        PlayHitTriangleAnimation(ballCenter);
+    }
+
+    private void ShowTriangleHitEffect(Vector3 ballCenter, Vector3 impactDirection)
+    {
+        if (IsNetworked)
+            RPC_PlayTriangleHit(ballCenter, impactDirection);
+        else
+        {
+            ApplyBallImpactSquash(impactDirection);
+            PlayHitTriangleAnimation(ballCenter);
+        }
+    }
+
+    private void ApplyBallImpactSquash(Vector3 impactDirection)
+    {
+        if (ballVisual == null || !hasBallVisualRestPose)
+            return;
+
+        if (impactDirection.sqrMagnitude < 0.0001f)
+            impactDirection = Vector3.up;
+
+        Vector3 localImpactAxis = transform.InverseTransformDirection(impactDirection.normalized).normalized;
+        Vector3 restLocalAxis = ballVisualRestRotation * Vector3.up;
+        ballVisual.localRotation =
+            Quaternion.FromToRotation(restLocalAxis, localImpactAxis) * ballVisualRestRotation;
+        ballVisual.localScale = Vector3.Scale(
+            ballVisualRestScale,
+            new Vector3(impactPerpendicularScale, impactCompressionScale, impactPerpendicularScale));
+        ballVisualImpactStartScale = ballVisual.localScale;
+        ballVisualImpactStartRotation = ballVisual.localRotation;
+        ballVisualImpactElapsed = 0f;
+        isBallVisualDeforming = true;
+    }
+
+    private void UpdateBallVisualDeform()
+    {
+        if (!isBallVisualDeforming || ballVisual == null)
+            return;
+
+        ballVisualImpactElapsed += Time.deltaTime;
+        float progress = Mathf.Clamp01(ballVisualImpactElapsed / impactDeformDuration);
+        float easedProgress = Mathf.SmoothStep(0f, 1f, progress);
+        ballVisual.localScale = Vector3.Lerp(
+            ballVisualImpactStartScale,
+            ballVisualRestScale,
+            easedProgress);
+        ballVisual.localRotation = Quaternion.Slerp(
+            ballVisualImpactStartRotation,
+            ballVisualRestRotation,
+            easedProgress);
+
+        if (progress >= 1f)
+        {
+            ballVisual.localScale = ballVisualRestScale;
+            ballVisual.localRotation = ballVisualRestRotation;
+            isBallVisualDeforming = false;
+        }
+    }
+
+    private void ResetBallVisualDeform()
+    {
+        if (ballVisual == null || !hasBallVisualRestPose)
+            return;
+
+        ballVisual.localScale = ballVisualRestScale;
+        ballVisual.localRotation = ballVisualRestRotation;
+        isBallVisualDeforming = false;
+    }
+
     [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
     public void RPC_NotifyGamePhase(int stateValue)
     {
         if (Object != null && Object.IsValid && Object.HasStateAuthority)
+        {
+            if (System.Enum.IsDefined(typeof(FoursquareGameState), stateValue))
+            {
+                NetworkGameStarted = stateValue != (int)FoursquareGameState.WaitingToStart;
+                NetworkGamePhase = stateValue;
+            }
             return;
+        }
 
         FoursquareGameManager.Instance?.ApplyNetworkState(stateValue);
         if (stateValue == (int)FoursquareGameState.Playing ||
             stateValue == (int)FoursquareGameState.WaitingToServe)
-            GameStateManager.Instance?.ApplyNetworkGameStarted();
+            GameStateManager.Instance?.ApplyNetworkGameState(true);
+        else if (stateValue == (int)FoursquareGameState.WaitingToStart)
+            GameStateManager.Instance?.ApplyNetworkGameState(false);
     }
 
     private static bool AreRulesActive()
@@ -778,6 +1770,19 @@ public class NetworkBallController : NetworkBehaviour
                      !AreRulesActive() &&
                      role == FoursquareCourt.GetRoleForSquare(launchingSquare));
             }
+        }
+
+        return false;
+    }
+
+    private static bool IsPlayerAuthorizedForRole(PlayerRef source, SquareRole role)
+    {
+        FourSquareFusionPlayer[] players =
+            FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
+        foreach (FourSquareFusionPlayer player in players)
+        {
+            if (player != null && player.AuthorityPlayer == source)
+                return player.PlayerRole == role;
         }
 
         return false;
@@ -812,7 +1817,7 @@ public class NetworkBallController : NetworkBehaviour
     {
         if (ballRigidbody == null) return;
 
-        preServeActive = false;
+        EndPreServe();
         ballRigidbody.useGravity = true;
         ballRigidbody.isKinematic = false;
         ballRigidbody.constraints = RigidbodyConstraints.None;
@@ -855,7 +1860,7 @@ public class NetworkBallController : NetworkBehaviour
             return;
         }
 
-        preServeActive = false;
+        EndPreServe();
         ballRigidbody.useGravity = true;
         ballRigidbody.isKinematic = false;
         ballRigidbody.constraints = RigidbodyConstraints.None;
@@ -908,6 +1913,16 @@ public class NetworkBallController : NetworkBehaviour
             $"targetMethod=CourtTargetManager.ShowTargetIndicator", this);
 
         Debug.Log($"[NetworkBallController] Launch: origin {origin}, target {target}, speed {strikeSpeed:0.#} m/s, apex {apexY:0.##}m, time {totalFlightTime:0.##}s, vel {launchVelocity}.", this);
+    }
+
+    private void EndPreServe()
+    {
+        preServeActive = false;
+        preServeGrabHand = null;
+        hasRequestedPreServePosition = false;
+        SetPreServeNudgeActive(false);
+        if (serveZoneVisual != null)
+            serveZoneVisual.SetActive(false);
     }
 
     private void OnCollisionEnter(Collision collision)
@@ -1110,8 +2125,17 @@ public class NetworkBallController : NetworkBehaviour
         minimumHandSpeed = Mathf.Max(0f, minimumHandSpeed);
         minimumHandApproachSpeed = Mathf.Max(0f, minimumHandApproachSpeed);
         hitCooldown = Mathf.Max(0f, hitCooldown);
-        preServeBobHeight = Mathf.Max(0.1f, preServeBobHeight);
-        preServeBobFrequency = Mathf.Max(0.1f, preServeBobFrequency);
+        preServeNudgeRadius = Mathf.Max(0.1f, preServeNudgeRadius);
+        preServeNudgeSpeed = Mathf.Max(0f, preServeNudgeSpeed);
+        preServeFloorClearance = Mathf.Max(0f, preServeFloorClearance);
+        preServeNudgeRequestInterval = Mathf.Max(0.01f, preServeNudgeRequestInterval);
+        serveZoneVisualHeight = Mathf.Max(0f, serveZoneVisualHeight);
+        serveZoneIdleRotationSpeed = Mathf.Max(0f, serveZoneIdleRotationSpeed);
+        serveZoneNudgeRotationSpeed = Mathf.Max(0f, serveZoneNudgeRotationSpeed);
+        serveZoneIdlePulseAmplitude = Mathf.Clamp(serveZoneIdlePulseAmplitude, 0f, 0.1f);
+        serveZoneNudgePulseAmplitude = Mathf.Clamp(serveZoneNudgePulseAmplitude, 0f, 0.1f);
+        serveZoneIdlePulseFrequency = Mathf.Max(0f, serveZoneIdlePulseFrequency);
+        serveZoneNudgePulseFrequency = Mathf.Max(0f, serveZoneNudgePulseFrequency);
         arcApexHeight = Mathf.Max(0.3f, arcApexHeight);
         minimumFlightTime = Mathf.Max(0.2f, minimumFlightTime);
         maximumFlightTime = Mathf.Max(minimumFlightTime, maximumFlightTime);

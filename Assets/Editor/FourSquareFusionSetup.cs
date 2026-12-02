@@ -221,7 +221,9 @@ public static class FourSquareFusionSetup
         serializedSpawns.arraySize = squareSpawnPoints.Length;
         for (int i = 0; i < squareSpawnPoints.Length; i++)
             serializedSpawns.GetArrayElementAtIndex(i).objectReferenceValue = squareSpawnPoints[i];
-        serializedCourt.FindProperty("kingServePoint").objectReferenceValue = null;
+        serializedCourt.FindProperty("kingServeForwardOffset").floatValue = 0.35f;
+        serializedCourt.FindProperty("kingServeHeightOffset").floatValue = 1.15f;
+        serializedCourt.FindProperty("kingServeBoundaryInset").floatValue = 0.35f;
         serializedCourt.ApplyModifiedPropertiesWithoutUndo();
 
         FoursquareGameManager gameManager = managerObject.GetComponent<FoursquareGameManager>();
@@ -298,8 +300,7 @@ public static class FourSquareFusionSetup
         Transform spawnPoint = FindTransform(scene, "Player Spawn Point");
         if (spawnPoint != null) return spawnPoint;
 
-        Transform joinZone = FindTransform(scene, "Join Zone Area");
-        Vector3 position = joinZone != null ? joinZone.position : sessionTransform.position;
+        Vector3 position = sessionTransform.position;
         Vector3 facing = sessionTransform.position - position;
         facing.y = 0f;
         Quaternion rotation = facing.sqrMagnitude > 0.0001f
