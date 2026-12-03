@@ -108,6 +108,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
 
     private BallHandMarker[] handMarkers;
     private Collider[] bodyColliders;
+    private float nextBallCollisionLayerRefresh;
     private static readonly List<XRInputSubsystem> inputSubsystems = new List<XRInputSubsystem>();
     private Camera rigCamera;
     private Renderer squareHeadRenderer;
@@ -193,6 +194,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         bodyColliders = GetComponents<Collider>();
         if (GetComponent<PlayerNameTag>() == null)
             gameObject.AddComponent<PlayerNameTag>();
+        BallPhysicsTuning.ConfigurePlayerColliders(this);
     }
 
     private void Start()
@@ -1425,6 +1427,11 @@ public class FourSquareFusionPlayer : NetworkBehaviour
 
     private void Update()
     {
+        if (Time.time >= nextBallCollisionLayerRefresh)
+        {
+            BallPhysicsTuning.ConfigurePlayerColliders(this);
+            nextBallCollisionLayerRefresh = Time.time + 0.5f;
+        }
         bool isFusionRunning = Runner != null && Runner.IsRunning;
         bool isLocal = isFusionRunning
             ? HasLocalAuthority

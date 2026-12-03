@@ -13,13 +13,13 @@ public sealed class FoursquareCourt : MonoBehaviour
     [SerializeField] private BoxCollider courtBounds;
     [Tooltip("Ordered Square 1 through Square 4. Square 4 is the King's square.")]
     [SerializeField] private Transform[] squareSpawnPoints = new Transform[SquareCount];
-    [SerializeField, Min(0f)] private float kingServeForwardOffset = 0.35f;
+    [SerializeField, Min(0f)] private float kingServeForwardOffset = 0.4375f;
     [SerializeField, Min(0.1f)] private float kingServeHeightOffset = 1.15f;
-    [SerializeField, Min(0f)] private float kingServeBoundaryInset = 0.35f;
+    [SerializeField, Min(0f)] private float kingServeBoundaryInset = 0.4375f;
     [Tooltip("Half-width of the interior lines in metres, including a small contact tolerance.")]
-    [SerializeField, Min(0f)] private float insideLineTolerance = 0.04f;
+    [SerializeField, Min(0f)] private float insideLineTolerance = 0.05f;
     [Tooltip("Extra distance outside the outer edge that still counts as in, in metres.")]
-    [SerializeField, Min(0f)] private float perimeterTolerance = 0.05f;
+    [SerializeField, Min(0f)] private float perimeterTolerance = 0.0625f;
 
     [Header("Square Ball Colors")]
     [Tooltip("Fallback colors ordered by the scene's Square 1 through Square 4 IDs.")]

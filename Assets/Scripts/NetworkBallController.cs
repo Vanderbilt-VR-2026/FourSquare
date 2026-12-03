@@ -135,10 +135,13 @@ public class NetworkBallController : NetworkBehaviour
     private bool hasLoggedServeZonePhaseMismatch;
 
     [Header("Trajectory Arc & Bounce")]
-    [Tooltip("Peak height of the arc above launch point.")]
-    [SerializeField, Min(0.3f)] private float arcApexHeight = 1.25f;
-    [SerializeField, Min(0.2f)] private float minimumFlightTime = 0.85f;
-    [SerializeField, Min(0.5f)] private float maximumFlightTime = 2.5f;
+    [Tooltip("Arc apex above the higher of the launch and landing points.")]
+    [SerializeField, Min(0.1f)] private     float arcApexHeight = 0.6f;
+        [SerializeField, Range(0f, 1f)] private float bounceRestitution = 0.9f;
+    [SerializeField, Min(0.1f)] private float gravityScale = 1f;
+    [SerializeField, Min(0.1f)] private float flightMultiplier = 1f;
+    [SerializeField, Min(0.05f)] private float minimumFlightTime = 0.2f;
+    [SerializeField, Min(0.5f)] private float maximumFlightTime = 10f;
 
     [Header("Test Strike")]
     [SerializeField, Range(0, 3)] private int sourceSquare = 3;
@@ -152,7 +155,7 @@ public class NetworkBallController : NetworkBehaviour
     [Header("Hand Test Input")]
     [SerializeField, Min(0.01f)] private float handHitRadius = 0.32f;
     [Tooltip("Minimum hand speed required for a deliberate strike; slow touches do not count as hits.")]
-    [SerializeField, Min(0f)] private float minimumHandSpeed = 1f;
+    [SerializeField, Min(0f)] private float minimumHandSpeed = 0.45f;
     [Tooltip("Minimum part of the hand velocity that must be moving toward the ball.")]
     [SerializeField, Min(0f)] private float minimumHandApproachSpeed = 0.2f;
     [SerializeField, Min(0f)] private float hitCooldown = 0.25f;
@@ -298,6 +301,7 @@ public class NetworkBallController : NetworkBehaviour
 
     private void Awake()
     {
+        BallPhysicsTuning.ConfigureBallLayer(gameObject);
         Instance = this;
 
         if (ballRigidbody == null)
@@ -1016,6 +1020,8 @@ public class NetworkBallController : NetworkBehaviour
         if (ballRigidbody != null)
         {
             preCollisionVelocity = ballRigidbody.linearVelocity;
+            if (HasGameplayAuthority)
+                BallPhysicsTuning.ApplyGravity(ballRigidbody, gravityScale, flightMultiplier);
         }
 
         if (!HasGameplayAuthority || !preServeActive || ballRigidbody == null)
@@ -1071,11 +1077,12 @@ public class NetworkBallController : NetworkBehaviour
         Vector3 position = transform.position;
         if (hasSweepPosition && handHitZone != null)
         {
-            float radius = Mathf.Max(GetBallRadius(), handHitZone.bounds.extents.x);
+            float radius = handHitZone.bounds.extents.x;
             foreach (BallHandMarker hand in BallHandMarker.ActiveHands)
             {
                 if (hand == null || !hand.CanDetectHits || hand.HitCollider == null)
                     continue;
+                BallPhysicsTuning.IgnorePhysicalHandCollision(physicalCollider, hand.HitCollider);
                 if (hand.IntersectsSweep(previousSweepPosition, position, radius,
                         out Vector3 handContact, out Vector3 ballContact))
                 {
@@ -1376,7 +1383,8 @@ public class NetworkBallController : NetworkBehaviour
         if (targetFound && (ballRigidbody == null ||
             !CourtTargetManager.TryCalculateLaunchVelocity(strikeOrigin, selection.position, strikeSpeed,
                 courtTargetManager.MinimumSwingSpeed, courtTargetManager.MaximumSwingSpeed,
-                minimumFlightTime, maximumFlightTime, out launchVelocity)))
+                minimumFlightTime, maximumFlightTime, out launchVelocity,
+                arcApexHeight, gravityScale, flightMultiplier)))
         {
             Debug.LogError("Cannot calculate a ballistic arc; check Rigidbody, gravity, target and flight settings.", this);
             return false;
@@ -2100,16 +2108,7 @@ public class NetworkBallController : NetworkBehaviour
         if (!isGroundContact)
             return;
 
-        // Treat ground bounce as perfectly elastic for the vertical velocity component.
-        // Preserves 100% of the incoming vertical energy/height so the ball returns to its pre-bounce apex height.
-        float incomingVy = Mathf.Max(Mathf.Abs(collision.relativeVelocity.y), Mathf.Abs(preCollisionVelocity.y));
-
-        if (incomingVy > 0.25f)
-        {
-            Vector3 currentVel = ballRigidbody.linearVelocity;
-            currentVel.y = incomingVy;
-            ballRigidbody.linearVelocity = currentVel;
-        }
+        BallPhysicsTuning.ApplyBounce(ballRigidbody, preCollisionVelocity, bounceRestitution);
     }
 
     private void TryPlayBounceSound(Collision collision)
@@ -2145,6 +2144,9 @@ public class NetworkBallController : NetworkBehaviour
 
         return false;
     }
+
+    public float BallRadius => GetBallRadius();
+    public Vector3 CurrentVelocity => ballRigidbody != null ? ballRigidbody.linearVelocity : Vector3.zero;
 
     private float GetBallRadius()
     {
@@ -2259,8 +2261,8 @@ public class NetworkBallController : NetworkBehaviour
         serveZoneNudgePulseAmplitude = Mathf.Clamp(serveZoneNudgePulseAmplitude, 0f, 0.1f);
         serveZoneIdlePulseFrequency = Mathf.Max(0f, serveZoneIdlePulseFrequency);
         serveZoneNudgePulseFrequency = Mathf.Max(0f, serveZoneNudgePulseFrequency);
-        arcApexHeight = Mathf.Max(0.3f, arcApexHeight);
-        minimumFlightTime = Mathf.Max(0.2f, minimumFlightTime);
+        arcApexHeight = Mathf.Max(0.1f, arcApexHeight);
+        minimumFlightTime = Mathf.Max(0.05f, minimumFlightTime);
         maximumFlightTime = Mathf.Max(minimumFlightTime, maximumFlightTime);
         ConfigureColliders();
     }

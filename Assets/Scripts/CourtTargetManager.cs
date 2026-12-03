@@ -18,13 +18,13 @@ public class CourtTargetManager : MonoBehaviour
 
     [Header("Target Layout")]
     [SerializeField, Min(0f)] private float targetHeightAboveCourt = 0.02f;
-    [SerializeField, Min(0f)] private float targetInset = 0.08f;
+    [SerializeField, Min(0f)] private float targetInset = 0.1f;
 
     [Header("Strike Validation")]
     [Tooltip("Maximum allowed angle difference between hit direction and square center.")]
     [SerializeField, Range(10f, 90f)] private float maximumAimError = 48f;
     [Tooltip("Hits below this speed are too weak to clear and are marked Out of Bounds.")]
-    [SerializeField, Min(0f)] private float minimumSwingSpeed = 0.8f;
+    [SerializeField, Min(0f)] private float minimumSwingSpeed = 0.45f;
     [Tooltip("Hits above this speed are overpowered smashes that fly past the court Out of Bounds.")]
     [SerializeField, Min(0f)] private float maximumSwingSpeed = 7.5f;
 
@@ -239,7 +239,7 @@ public class CourtTargetManager : MonoBehaviour
         float distToTargetCenter = Vector3.Distance(strikeOrigin, targetCenter);
 
         // Sub-square depth offset: -1.15m (shallow front) to +1.15m (deep back)
-        float depthOffset = Mathf.Lerp(-1.15f, 1.15f, normalizedSpeed);
+        float depthOffset = Mathf.Lerp(-1.4375f, 1.4375f, normalizedSpeed);
         float targetDistance = distToTargetCenter + depthOffset;
         Vector3 intendedPoint = strikeOrigin + horizontalDirection * targetDistance;
 
@@ -291,21 +291,21 @@ public class CourtTargetManager : MonoBehaviour
     }
 
     public static bool TryCalculateLaunchVelocity(Vector3 origin, Vector3 target, float strikeSpeed,
-        float minSpeed, float maxSpeed, float minFlightTime, float maxFlightTime, out Vector3 velocity)
+        float minSpeed, float maxSpeed, float minFlightTime, float maxFlightTime, out Vector3 velocity,
+        float arcApexHeight = 0.75f, float gravityScale = 1f, float flightMultiplier = 1f)
     {
         velocity = Vector3.zero;
         Vector3 horizontalDelta = Vector3.ProjectOnPlane(target - origin, Vector3.up);
-        float gravity = -Physics.gravity.y;
+        float gravity = -Physics.gravity.y * gravityScale * flightMultiplier * flightMultiplier;
         if (gravity < 0.0001f || horizontalDelta.sqrMagnitude < 0.00000001f ||
-            minFlightTime <= 0f || maxFlightTime < minFlightTime || maxSpeed <= minSpeed)
+            minFlightTime <= 0f || maxFlightTime < minFlightTime || maxSpeed <= minSpeed ||
+            arcApexHeight < 0f || gravityScale <= 0f || flightMultiplier <= 0f)
             return false;
 
-        float normalizedSpeed = Mathf.InverseLerp(minSpeed, maxSpeed, strikeSpeed);
-        float apex = Mathf.Max(origin.y, target.y) + Mathf.Lerp(0.85f, 1.45f, normalizedSpeed);
-        float riseTime = Mathf.Sqrt(2f * Mathf.Max(0.05f, apex - origin.y) / gravity);
-        float fallTime = Mathf.Sqrt(2f * Mathf.Max(0.05f, apex - target.y) / gravity);
-        float flightTime = Mathf.Clamp((riseTime + fallTime) * Mathf.Lerp(1.15f, 0.90f, normalizedSpeed),
-            minFlightTime, maxFlightTime);
+        float apex = Mathf.Max(origin.y, target.y) + arcApexHeight;
+        float riseTime = Mathf.Sqrt(2f * (apex - origin.y) / gravity);
+        float fallTime = Mathf.Sqrt(2f * (apex - target.y) / gravity);
+        float flightTime = Mathf.Clamp(riseTime + fallTime, minFlightTime, maxFlightTime);
         velocity = horizontalDelta / flightTime +
             Vector3.up * ((target.y - origin.y + 0.5f * gravity * flightTime * flightTime) / flightTime);
         return true;

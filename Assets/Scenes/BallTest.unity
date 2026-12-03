@@ -8084,16 +8084,19 @@ MonoBehaviour:
   handHitZone: {fileID: 1443982758}
   initialDropPosition: {x: 0, y: 2, z: 0}
   autoResetYThreshold: -4
-  arcApexHeight: 1.25
-  minimumFlightTime: 0.85
-  maximumFlightTime: 2.5
+  arcApexHeight: 0.6
+  bounceRestitution: 0.55
+  gravityScale: 1
+  flightMultiplier: 1
+  minimumFlightTime: 0.2
+  maximumFlightTime: 10
   sourceSquare: 3
   horizontalStrikeDirection: {x: 0, y: 0, z: -1}
   swingSpeed: 2.5
   directionTurnSpeed: 90
   keyboardHandStrikeKey: 102
   handHitRadius: 0.32
-  minimumHandSpeed: 0.25
+  minimumHandSpeed: 0.45
   hitCooldown: 0.25
 --- !u!54 &1443982753
 Rigidbody:
@@ -9592,7 +9595,7 @@ MonoBehaviour:
   targetHeightAboveCourt: 0.02
   targetInset: 0.08
   maximumAimError: 48
-  minimumSwingSpeed: 0.8
+  minimumSwingSpeed: 0.45
   maximumSwingSpeed: 7.5
   showVisualGridInGame: 1
   showTargetIndicator: 1

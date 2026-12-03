@@ -37,6 +37,9 @@ public sealed class FoursquareGameManager : MonoBehaviour
     private int serveFaultCount;
     private int lastEliminationFrame = -1;
     private bool isPreparingNextServe;
+    private float groundedSinceBounce;
+    private const float RollingGraceSeconds = 0.3f;
+    private const float GroundedHeight = 0.03f;
 
     public event Action<FoursquareGameState> OnStateChanged;
     public event Action<SquareRole> OnPlayerEliminated;
@@ -243,6 +246,12 @@ public sealed class FoursquareGameManager : MonoBehaviour
                 return;
             }
             currentBallSquare = FoursquareCourt.GetRoleForSquare(soloSquare);
+            if (hasBouncedSinceLastHit)
+            {
+                Debug.Log("[FourSquare] Solo double bounce; resetting the ball.", this);
+                EndSoloRally();
+                return;
+            }
             bounceCountInCurrentSquare++;
             hasBouncedSinceLastHit = true;
             serveInFlight = false;
@@ -292,6 +301,34 @@ public sealed class FoursquareGameManager : MonoBehaviour
             serveFaultCount = 0;
         serveInFlight = false;
         Debug.Log($"[FourSquare] Valid bounce in {role}.", this);
+    }
+
+    private void FixedUpdate()
+    {
+        if (currentState != FoursquareGameState.Playing || !HasGameplayAuthority ||
+            networkBall == null || court == null ||
+            !hasBouncedSinceLastHit || bounceCountInCurrentSquare != 1)
+        {
+            groundedSinceBounce = 0f;
+            return;
+        }
+
+        // Failsafe for a ball that rolls or settles after its one valid bounce without a second impact event.
+        float height = networkBall.transform.position.y - court.FloorHeight - networkBall.BallRadius;
+        bool nearFloor = height <= GroundedHeight ||
+            (Mathf.Abs(networkBall.CurrentVelocity.y) < 0.05f && height <= GroundedHeight + 0.09f);
+        groundedSinceBounce = nearFloor ? groundedSinceBounce + Time.fixedDeltaTime : 0f;
+        if (groundedSinceBounce <= RollingGraceSeconds)
+            return;
+
+        groundedSinceBounce = 0f;
+        if (IsSoloPractice)
+        {
+            EndSoloRally();
+            return;
+        }
+        bounceCountInCurrentSquare = 2;
+        EliminateForFault(currentBallSquare, "Double bounce: the ball stayed on the floor after its first bounce.");
     }
 
     public bool RegisterPlayerHit(SquareRole hitterRole, int targetSquareIndex)

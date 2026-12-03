@@ -54454,8 +54454,8 @@ Transform:
   m_GameObject: {fileID: 632038650}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: -1.28, y: 0.03, z: 39.38}
-  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_LocalPosition: {x: -1.5975, y: 0.03, z: 39.7075}
+  m_LocalScale: {x: 1.25, y: 1, z: 1.25}
   m_ConstrainProportionsScale: 0
   m_Children:
   - {fileID: 1002019489}
@@ -54522,9 +54522,9 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::CourtTargetManager
   courtBoundsCollider: {fileID: 677163922}
   targetHeightAboveCourt: 0.02
-  targetInset: 0.08
+  targetInset: 0.1
   maximumAimError: 48
-  minimumSwingSpeed: 0.8
+  minimumSwingSpeed: 0.45
   maximumSwingSpeed: 7.5
   showVisualGridInGame: 0
   showTargetIndicator: 1
@@ -105061,11 +105061,11 @@ MonoBehaviour:
   - {fileID: 1604830114}
   - {fileID: 1475596676}
   - {fileID: 927862965}
-  kingServeForwardOffset: 0.35
+  kingServeForwardOffset: 0.4375
   kingServeHeightOffset: 1.15
-  kingServeBoundaryInset: 0.35
-  insideLineTolerance: 0.04
-  perimeterTolerance: 0.05
+  kingServeBoundaryInset: 0.4375
+  insideLineTolerance: 0.05
+  perimeterTolerance: 0.0625
   squareColors:
   - {r: 0.2, g: 0.55, b: 1, a: 1}
   - {r: 1, g: 0.78, b: 0.18, a: 1}
@@ -137949,16 +137949,19 @@ MonoBehaviour:
   restLinearSpeedThreshold: 0.15
   restAngularSpeedThreshold: 0.6
   groundCheckTolerance: 0.08
-  arcApexHeight: 1.25
-  minimumFlightTime: 0.65
-  maximumFlightTime: 2.5
+  arcApexHeight: 0.6
+  bounceRestitution: 0.9
+  gravityScale: 1
+  flightMultiplier: 1
+  minimumFlightTime: 0.2
+  maximumFlightTime: 10
   sourceSquare: 3
   horizontalStrikeDirection: {x: 0, y: 0, z: 1}
   swingSpeed: 2.5
   directionTurnSpeed: 90
   keyboardHandStrikeKey: 102
   handHitRadius: 0.32
-  minimumHandSpeed: 1
+  minimumHandSpeed: 0.45
   minimumHandApproachSpeed: 0.2
   hitCooldown: 0.25
 --- !u!114 &1443982761
@@ -179426,16 +179429,28 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 55e2af6c07044f9da46202cfe3ebd3a9, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SoloPracticeCourt
-  courtSize: 5
-  playerSquare: 3
+  courtSize: 7.5
   insideLineTolerance: 0.04
   perimeterTolerance: 0.05
   moveLocalPlayerToPracticeOnStart: 0
+  panelSprite: {fileID: 21300000, guid: 449392ad90cb7fa42a9081894ee1970e, type: 3}
+  panelOutlineSprite: {fileID: 21300000, guid: f1c36b648369dc54cb1559836278a461, type: 3}
+  panelBodyFont: {fileID: 11400000, guid: 158ab0f4d9b5be34e8e3b73dc056fff4, type: 2}
+  panelEmphasisFont: {fileID: 11400000, guid: bb382aec6a82c8c489b5b07f9f89fe7b, type: 2}
+  practiceHitClip: {fileID: 8300000, guid: 32b98a34476654bb8b5f2c0acd5f92b1, type: 3}
+  practiceBounceClip: {fileID: 8300000, guid: 231fc67c1780c4ed88af943a6bb0b2dc, type: 3}
+  autoServeRadius: 15
   firstServeDelay: 2
-  pointResetDelay: 1.5
-  minimumFlightTime: 1.1
-  maximumFlightTime: 1.5
-  minimumHandSpeed: 1
+  autoServeInterval: 1.5
+  autoRallyReturn: 0
+  bounceRestitution: 0.55
+  flightMultiplier: 1
+  arcApexHeight: 0.6
+  gravityScale: 1
+  targetSpread: 2
+  targetEdgeMargin: 0.9
+  swingAimSensitivity: 0.7
+  minimumHandSpeed: 0.45
   hitRadius: 0.32
   hitCooldown: 0.25
 --- !u!4 &1919922441

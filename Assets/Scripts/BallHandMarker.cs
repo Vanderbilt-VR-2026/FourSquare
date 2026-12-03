@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Unity.XR.CoreUtils;
 
 public enum BallHandSide
 {
@@ -52,6 +53,10 @@ public class BallHandMarker : MonoBehaviour
 
     private void Awake()
     {
+        XROrigin origin = GetComponentInParent<XROrigin>();
+        if (origin != null && origin.GetComponent<FourSquareFusionPlayer>() == null &&
+            origin.GetComponent<BallPlayerCollisionFilter>() == null)
+            origin.gameObject.AddComponent<BallPlayerCollisionFilter>();
         CreateHandVisual();
 
         handCollider = GetComponent<SphereCollider>();

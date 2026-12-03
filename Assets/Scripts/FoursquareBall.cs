@@ -13,6 +13,10 @@ public sealed class FoursquareBall : MonoBehaviour
     [SerializeField] private Renderer[] ballRenderers;
     [SerializeField] private Color defaultColor = Color.white;
 
+    [Header("Double Bounce Failsafe")]
+    [Tooltip("Seconds of continuous floor contact after a bounce before it counts as a second bounce.")]
+    [SerializeField, Range(0.35f, 0.5f)] private float rollingGraceSeconds = 0.45f;
+
     public event Action<Vector3> OnGroundBounce;
     public event Action<SquareRole> OnPlayerHit;
     public event Action<SquareRole> OnRuleViolation;
@@ -130,9 +134,9 @@ public sealed class FoursquareBall : MonoBehaviour
 
     private void OnCollisionStay(Collision collision)
     {
+        // Continuous floor contact past the grace window means the ball is rolling: count it as another bounce.
         if (!HasGameplayAuthority() || body == null || body.isKinematic ||
-            body.linearVelocity.sqrMagnitude > 0.04f ||
-            Time.fixedTime - lastBounceFixedTime < 0.3f)
+            Time.fixedTime - lastBounceFixedTime < rollingGraceSeconds)
             return;
 
         OnCollisionEnter(collision);

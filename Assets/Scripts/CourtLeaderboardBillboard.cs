@@ -528,13 +528,17 @@ public class CourtLeaderboardBillboard : MonoBehaviour
     private BoardView CreateBoardCanvas(string objectName)
     {
         GameObject canvasObject = new GameObject(objectName, typeof(RectTransform));
-        canvasObject.transform.SetParent(anchor, false);
+        // Parent to the scene root: the court root is scaled non-uniformly, which would stretch the canvas.
+        canvasObject.transform.SetParent(null, false);
         canvasObject.transform.localScale = Vector3.one * CanvasScale;
         RectTransform canvasRect = canvasObject.GetComponent<RectTransform>();
 
         Canvas canvas = canvasObject.AddComponent<Canvas>();
         canvas.renderMode = RenderMode.WorldSpace;
         canvas.sortingOrder = 90;
+        CanvasScaler scaler = canvasObject.AddComponent<CanvasScaler>();
+        scaler.dynamicPixelsPerUnit = 4f;
+        scaler.referencePixelsPerUnit = 100f;
 
         canvasRect.sizeDelta = new Vector2(BoardWidth, BoardHeight);
 

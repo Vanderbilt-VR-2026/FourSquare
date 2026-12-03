@@ -3,28 +3,48 @@ using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 
+public enum PracticeTargetSpread { FourPoint, NinePoint, Continuous }
+
 [DisallowMultipleComponent]
 public sealed class SoloPracticeCourt : MonoBehaviour
 {
     private static readonly List<SoloPracticeCourt> activeCourts = new List<SoloPracticeCourt>();
     [Header("Court")]
-    [SerializeField, Min(2f)] private float courtSize = 5f;
+    [SerializeField, Min(2f)] private float courtSize = 7.5f;
     [SerializeField, Range(1, 3)] private int playerSquare = 3;
     [SerializeField, Min(0f)] private float insideLineTolerance = 0.04f;
     [SerializeField, Min(0f)] private float perimeterTolerance = 0.05f;
     [Tooltip("For a solo session only: move the local Fusion rig to the green square once it spawns.")]
     [SerializeField] private bool moveLocalPlayerToPracticeOnStart;
+    [Header("Tuning Panel Style (optional, same assets as the Room Code UI)")]
+    [SerializeField] private Sprite panelSprite;
+    [SerializeField] private Sprite panelOutlineSprite;
+    [SerializeField] private TMP_FontAsset panelBodyFont;
+    [SerializeField] private TMP_FontAsset panelEmphasisFont;
+    [Header("Hit Feedback (same clips as the main Ball prefab)")]
+    [SerializeField] private AudioClip practiceHitClip;
+    [SerializeField] private AudioClip practiceBounceClip;
     [Header("Auto Serve")]
+    [Tooltip("Auto-serve only runs while the headset is within this distance of the court. Serve Now ignores it.")]
+    [SerializeField, Min(1f)] private float autoServeRadius = 15f;
     [SerializeField, Min(0f)] private float firstServeDelay = 2f;
-    [SerializeField, Min(0.1f)] private float pointResetDelay = 1.5f;
-    [SerializeField, Min(0.5f)] private float minimumFlightTime = 1.1f;
-    [SerializeField, Min(0.5f)] private float maximumFlightTime = 1.5f;
+    [SerializeField, Range(1f, 5f)] private float autoServeInterval = 1.5f;
+    [SerializeField] private bool autoRallyReturn;
+    [Header("Ball Tuning")]
+    [SerializeField, Range(0.3f, 0.85f)] private float bounceRestitution = 0.55f;
+    [SerializeField, Range(0.25f, 1.25f)] private float flightMultiplier = 1f;
+    [SerializeField, Range(0.35f, 1.3f)] private float arcApexHeight = 0.6f;
+    [SerializeField, Range(0.5f, 1.5f)] private float gravityScale = 1f;
+    [SerializeField] private PracticeTargetSpread targetSpread = PracticeTargetSpread.Continuous;
+    [SerializeField, Range(0.05f, 1.5f)] private float targetEdgeMargin = 0.9f;
+    [SerializeField, Range(0f, 1f)] private float swingAimSensitivity = 0.7f;
     [Header("Hand Hits")]
-    [SerializeField, Min(0f)] private float minimumHandSpeed = 1f;
-    [SerializeField, Min(0.01f)] private float hitRadius = 0.32f;
+    [SerializeField, Min(0f)] private float minimumHandSpeed = 0.45f;
+    [SerializeField, Range(0.08f, 0.35f)] private float hitRadius = 0.32f;
     [SerializeField, Min(0f)] private float hitCooldown = 0.25f;
 
     private Rigidbody ball;
+    private BallHitFeedback feedback;
     private SphereCollider ballCollider;
     private Collider floorCollider;
     private TextMeshPro status;
@@ -33,6 +53,8 @@ public sealed class SoloPracticeCourt : MonoBehaviour
     private Material lineMaterial;
     private Material ballMaterial;
     private PhysicsMaterial bounceMaterial;
+    private float nextCameraCheckTime;
+    private float nextRejectLogTime;
     private Vector3 previousBallPosition;
     private bool hasSweepPosition;
     private bool rallyActive;
@@ -40,14 +62,38 @@ public sealed class SoloPracticeCourt : MonoBehaviour
     private int lastHitterSquare;
     private int receiverSquare;
     private float nextServeTime;
+    private float lastPointEndTime;
+    private bool waitingAfterPoint;
     private float nextHitTime;
     private float lastBounceTime = float.NegativeInfinity;
     private const float BallRadius = 0.225f;
+    private Vector3 preCollisionVelocity;
+    private float activeGravityScale = 1f;
+    private float activeFlightMultiplier = 1f;
+
+    public float BounceRestitution { get => bounceRestitution; set => bounceRestitution = Mathf.Clamp(value, 0.3f, 0.85f); }
+    public float FlightMultiplier { get => flightMultiplier; set => flightMultiplier = Mathf.Clamp(value, 0.25f, 1.25f); }
+    public float ArcApexHeight { get => arcApexHeight; set => arcApexHeight = Mathf.Clamp(value, 0.35f, 1.3f); }
+    public float GravityScale { get => gravityScale; set => gravityScale = Mathf.Clamp(value, 0.5f, 1.5f); }
+    public float HitRadius { get => hitRadius; set => hitRadius = Mathf.Clamp(value, 0.08f, 0.35f); }
+    public float SwingAimSensitivity { get => swingAimSensitivity; set => swingAimSensitivity = Mathf.Clamp01(value); }
+    public float AutoServeInterval
+    {
+        get => autoServeInterval;
+        set
+        {
+            autoServeInterval = Mathf.Clamp(value, 1f, 5f);
+            if (waitingAfterPoint)
+                nextServeTime = lastPointEndTime + autoServeInterval;
+        }
+    }
+    public float TargetEdgeMargin { get => targetEdgeMargin; set => targetEdgeMargin = Mathf.Clamp(value, 0.05f, Mathf.Min(1.5f, courtSize * 0.25f - 0.01f)); }
+    public PracticeTargetSpread TargetSpread { get => targetSpread; set => targetSpread = value; }
+    public bool AutoRallyReturn { get => autoRallyReturn; set => autoRallyReturn = value; }
+    public float CourtSize => courtSize;
 
     private void Start()
     {
-        if (maximumFlightTime < minimumFlightTime)
-            maximumFlightTime = minimumFlightTime;
         if (Mathf.Abs(Physics.gravity.y) < 0.001f)
         {
             Debug.LogError("Solo practice requires vertical gravity.", this);
@@ -55,7 +101,12 @@ public sealed class SoloPracticeCourt : MonoBehaviour
             return;
         }
         BuildCourt();
+        if (enabled)
+            gameObject.AddComponent<SoloPracticeTuningPanel>().Initialize(this, panelSprite,
+                panelOutlineSprite, panelBodyFont, panelEmphasisFont);
         nextServeTime = Time.time + firstServeDelay;
+        if (ball != null)
+            ParkBall();
         SetStatus("Waiting for auto-serve");
         if (enabled && moveLocalPlayerToPracticeOnStart)
             StartCoroutine(MoveLocalPlayerWhenReady());
@@ -96,8 +147,8 @@ public sealed class SoloPracticeCourt : MonoBehaviour
         ballMaterial = new Material(shader) { color = new Color(1f, 0.75f, 0.15f) };
         bounceMaterial = new PhysicsMaterial("Solo Practice Bounce")
         {
-            bounciness = 0.8f,
-            bounceCombine = PhysicsMaterialCombine.Maximum,
+            bounciness = 0f,
+            bounceCombine = PhysicsMaterialCombine.Minimum,
             dynamicFriction = 0f,
             staticFriction = 0f
         };
@@ -124,7 +175,19 @@ public sealed class SoloPracticeCourt : MonoBehaviour
         ballObject.name = "Practice Ball";
         ballObject.transform.SetParent(transform, false);
         ballObject.transform.localScale = Vector3.one * (BallRadius * 2f);
-        ballObject.GetComponent<Renderer>().sharedMaterial = ballMaterial;
+        BallPhysicsTuning.ConfigureBallLayer(ballObject);
+        // The physics root keeps the collider; squash-and-stretch only scales this visual child.
+        Destroy(ballObject.GetComponent<MeshRenderer>());
+        Destroy(ballObject.GetComponent<MeshFilter>());
+        GameObject visual = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+        visual.name = "BallVisual";
+        visual.transform.SetParent(ballObject.transform, false);
+        visual.layer = ballObject.layer;
+        Destroy(visual.GetComponent<Collider>());
+        visual.GetComponent<Renderer>().sharedMaterial = ballMaterial;
+        EnsureCameraRendersLayer(ballObject.layer);
+        feedback = ballObject.AddComponent<BallHitFeedback>();
+        feedback.Initialize(visual.transform, BallRadius, practiceHitClip, practiceBounceClip, 0.8f);
         ballCollider = ballObject.GetComponent<SphereCollider>();
         ballCollider.sharedMaterial = bounceMaterial;
         ball = ballObject.AddComponent<Rigidbody>();
@@ -200,8 +263,19 @@ public sealed class SoloPracticeCourt : MonoBehaviour
     {
         if (ball == null)
             return;
+        if (Time.unscaledTime >= nextCameraCheckTime)
+        {
+            nextCameraCheckTime = Time.unscaledTime + 1f;
+            EnsureCameraRendersLayer(ball.gameObject.layer);
+            EnsureCameraRendersLayer(LayerMask.NameToLayer("FourSquarePlayer"));
+        }
         if (!rallyActive && Time.time >= nextServeTime)
-            Serve();
+        {
+            if (HeadsetNearCourt())
+                Serve();
+            else
+                nextServeTime = Time.time + 0.5f;
+        }
         if (status != null && Camera.main != null)
         {
             Vector3 direction = status.transform.position - Camera.main.transform.position;
@@ -215,21 +289,30 @@ public sealed class SoloPracticeCourt : MonoBehaviour
         if (!rallyActive || ball == null)
             return;
         Vector3 position = ball.transform.position;
-        if (hasSweepPosition && bouncedSinceHit && receiverSquare == playerSquare &&
-            Time.time >= nextHitTime)
+        if (hasSweepPosition && lastHitterSquare != playerSquare && Time.time >= nextHitTime)
         {
             foreach (BallHandMarker hand in BallHandMarker.ActiveHands)
             {
-                if (hand == null || !hand.CanDetectHits || hand.SweepVelocity.magnitude < minimumHandSpeed)
+                if (hand == null)
                     continue;
                 FourSquareFusionPlayer owner = hand.GetComponentInParent<FourSquareFusionPlayer>();
                 if (owner != null && !owner.IsLocallyOwned)
                     continue;
-                if (hand.IntersectsSweep(previousBallPosition, position, hitRadius, out _, out _))
+                bool near = hand.IntersectsSweep(previousBallPosition, position, hitRadius, out _, out _);
+                if (!near)
+                    continue;
+                if (!hand.CanDetectHits || hand.SweepVelocity.magnitude < minimumHandSpeed)
                 {
-                    ReturnHit(hand);
-                    break;
+                    if (Time.time >= nextRejectLogTime)
+                    {
+                        nextRejectLogTime = Time.time + 1f;
+                        Debug.Log($"[Solo Practice] Hand near ball but rejected: canDetect={hand.CanDetectHits}, " +
+                            $"speed={hand.SweepVelocity.magnitude:0.00} (min {minimumHandSpeed:0.00}).", this);
+                    }
+                    continue;
                 }
+                ReturnHit(hand);
+                break;
             }
         }
         previousBallPosition = ball.transform.position;
@@ -240,6 +323,8 @@ public sealed class SoloPracticeCourt : MonoBehaviour
     {
         if (!rallyActive || ball == null)
             return;
+        preCollisionVelocity = ball.linearVelocity;
+        BallPhysicsTuning.ApplyGravity(ball, activeGravityScale, activeFlightMultiplier);
         Vector3 local = transform.InverseTransformPoint(ball.position);
         float half = courtSize * 0.5f + perimeterTolerance;
         bool outside = Mathf.Abs(local.x) > half || Mathf.Abs(local.z) > half;
@@ -249,21 +334,56 @@ public sealed class SoloPracticeCourt : MonoBehaviour
             EndPoint("Out: Out of Bounds");
     }
 
+    public void ServeNow()
+    {
+        if (ball == null || !enabled)
+            return;
+        if (rallyActive)
+            EndPoint("Ball reset");
+        Serve();
+    }
+
+    private bool HeadsetNearCourt()
+    {
+        Camera camera = Camera.main;
+        return camera == null ||
+            (camera.transform.position - transform.position).sqrMagnitude <= autoServeRadius * autoServeRadius;
+    }
+
+    // Keeps the ball visible and hovering above the King square between serves.
+    private void ParkBall()
+    {
+        Vector3 origin = SquareCenter(4);
+        origin.y = 1.25f;
+        ball.isKinematic = true;
+        ball.position = transform.TransformPoint(origin);
+        ball.rotation = Quaternion.identity;
+        ball.transform.position = ball.position;
+    }
+
+    private void EnsureCameraRendersLayer(int layer)
+    {
+        foreach (Camera camera in Camera.allCameras)
+        {
+            if (layer < 0 || camera == null || camera.targetTexture != null ||
+                (camera.cullingMask & (1 << layer)) != 0)
+                continue;
+            Debug.LogWarning($"Camera '{camera.name}' did not render layer {LayerMask.LayerToName(layer)}; enabling it so the practice ball is visible.", camera);
+            camera.cullingMask |= 1 << layer;
+        }
+    }
+
     private void Serve()
     {
         IgnoreOtherCollisions();
         Vector3 origin = SquareCenter(4);
         origin.y = 1.25f;
-        Vector3 target = SquareCenter(playerSquare);
-        float variation = courtSize * 0.14f;
-        target.x += Random.Range(-variation, variation);
-        target.z += Random.Range(-variation, variation);
-        target.y = BallRadius;
+        Vector3 target = ChooseTarget(playerSquare, Vector3.zero, false);
         Vector3 worldOrigin = transform.TransformPoint(origin);
         Vector3 worldTarget = transform.TransformPoint(target);
         float serveSpeed = Random.Range(0.8f, 7.5f);
         if (!CourtTargetManager.TryCalculateLaunchVelocity(worldOrigin, worldTarget, serveSpeed, 0.8f, 7.5f,
-                minimumFlightTime, maximumFlightTime, out Vector3 velocity))
+                0.05f, 10f, out Vector3 velocity, arcApexHeight, gravityScale, flightMultiplier))
         {
             Debug.LogError("Cannot calculate a practice serve arc; check gravity and court settings.", this);
             enabled = false;
@@ -275,12 +395,15 @@ public sealed class SoloPracticeCourt : MonoBehaviour
         ball.isKinematic = false;
         ball.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
         ball.useGravity = true;
+        activeGravityScale = gravityScale;
+        activeFlightMultiplier = flightMultiplier;
         ball.linearVelocity = velocity;
         ball.angularVelocity = Vector3.zero;
         lastHitterSquare = 4;
         receiverSquare = 0;
         bouncedSinceHit = false;
         rallyActive = true;
+        waitingAfterPoint = false;
         hasSweepPosition = false;
         SetStatus("Auto-serve");
     }
@@ -302,27 +425,35 @@ public sealed class SoloPracticeCourt : MonoBehaviour
         float speed = hand.SweepVelocity.magnitude;
         Bounds localBounds = new Bounds(Vector3.zero, new Vector3(courtSize, 0f, courtSize));
         Vector3 origin = ball.position;
+        Vector3 localOrigin = transform.InverseTransformPoint(origin);
+        Vector3 handDirection = Vector3.ProjectOnPlane(transform.InverseTransformDirection(hand.SweepVelocity), Vector3.up);
+        Vector3 automaticDirection = Vector3.ProjectOnPlane(SquareCenter(4) - localOrigin, Vector3.up);
+        Vector3 targetDirection = Vector3.Lerp(automaticDirection.normalized, handDirection.normalized, swingAimSensitivity);
         if (!CourtTargetManager.TrySelectGuidedTarget(localBounds, BallRadius, 0.08f, 0.8f, 7.5f,
-                48f, playerSquare - 1, transform.InverseTransformPoint(origin),
-                transform.InverseTransformDirection(hand.SweepVelocity), speed, true, 15,
+                48f, playerSquare - 1, localOrigin, targetDirection, speed, true, 15,
                 out CourtTargetManager.TargetSelection selection))
         {
             Debug.LogError($"Cannot select practice return target: {selection.failureReason}", this);
             return;
         }
-        Vector3 target = transform.TransformPoint(selection.position);
+        Vector3 target = transform.TransformPoint(ChooseTarget(selection.targetSquare + 1,
+            handDirection, true));
         if (!CourtTargetManager.TryCalculateLaunchVelocity(origin, target, speed, 0.8f, 7.5f,
-                0.85f, 2.5f, out Vector3 velocity))
+                0.05f, 10f, out Vector3 velocity, arcApexHeight, gravityScale, flightMultiplier))
         {
             Debug.LogError("Cannot calculate a practice return arc; check gravity and court settings.", this);
             return;
         }
+        activeGravityScale = gravityScale;
+        activeFlightMultiplier = flightMultiplier;
         ball.linearVelocity = velocity;
         ball.angularVelocity = Vector3.zero;
         lastHitterSquare = playerSquare;
         receiverSquare = 0;
         bouncedSinceHit = false;
         nextHitTime = Time.time + hitCooldown;
+        if (feedback != null)
+            feedback.PlayHit(origin, ball.linearVelocity, hand.HandSide, speed);
         SetStatus("Return Hit Registered");
     }
 
@@ -332,6 +463,9 @@ public sealed class SoloPracticeCourt : MonoBehaviour
             Mathf.Approximately(lastBounceTime, Time.fixedTime))
             return;
         lastBounceTime = Time.fixedTime;
+        BallPhysicsTuning.ApplyBounce(ball, preCollisionVelocity, bounceRestitution);
+        if (feedback != null)
+            feedback.PlayBounce(preCollisionVelocity.magnitude);
         if (bouncedSinceHit)
         {
             EndPoint("Out: Double Bounce");
@@ -357,10 +491,58 @@ public sealed class SoloPracticeCourt : MonoBehaviour
         }
         receiverSquare = square;
         bouncedSinceHit = true;
-        if (lastHitterSquare == playerSquare)
+        if (lastHitterSquare == playerSquare && autoRallyReturn)
+            LaunchOpponentReturn(square);
+        else if (lastHitterSquare == playerSquare)
             EndPoint("Valid Bounce");
         else
             SetStatus("Valid Bounce");
+    }
+
+    private Vector3 ChooseTarget(int square, Vector3 direction, bool useAim)
+    {
+        Vector3 center = SquareCenter(square);
+        if (!useAim)
+            center = Vector3.Lerp(center, new Vector3(0f, center.y, 0f), 0.15f);
+        float extent = Mathf.Max(0.01f, courtSize * 0.25f - targetEdgeMargin);
+        Vector2 random = new Vector2(Random.Range(-extent, extent), Random.Range(-extent, extent));
+        Vector2 aim = new Vector2(direction.x, direction.z);
+        if (aim.sqrMagnitude > 0.0001f)
+            aim = aim.normalized * extent;
+        Vector2 point = useAim ? Vector2.Lerp(random, aim, swingAimSensitivity) : random;
+        if (targetSpread != PracticeTargetSpread.Continuous)
+        {
+            if (targetSpread == PracticeTargetSpread.FourPoint)
+                point = new Vector2(point.x < 0f ? -extent : extent, point.y < 0f ? -extent : extent);
+            else
+                point = new Vector2(Mathf.Round(point.x / extent) * extent, Mathf.Round(point.y / extent) * extent);
+        }
+        return center + new Vector3(point.x, BallRadius, point.y);
+    }
+
+    private void LaunchOpponentReturn(int opponentSquare)
+    {
+        Vector3 target = transform.TransformPoint(ChooseTarget(playerSquare, Vector3.zero, false));
+        // Launch from hand height so the return gets a full upward arc instead of skimming the floor.
+        Vector3 returnOrigin = ball.position;
+        returnOrigin.y = Mathf.Max(returnOrigin.y, transform.position.y + 1.1f);
+        ball.position = returnOrigin;
+        ball.transform.position = returnOrigin;
+        if (!CourtTargetManager.TryCalculateLaunchVelocity(returnOrigin, target, Random.Range(2.5f, 5f), 0.8f, 7.5f,
+                0.05f, 10f, out Vector3 velocity, arcApexHeight, gravityScale, flightMultiplier))
+        {
+            Debug.LogError("Cannot calculate the practice opponent return.", this);
+            EndPoint("Out: Return launch failed");
+            return;
+        }
+        activeGravityScale = gravityScale;
+        activeFlightMultiplier = flightMultiplier;
+        ball.linearVelocity = velocity;
+        ball.angularVelocity = Vector3.zero;
+        lastHitterSquare = opponentSquare;
+        receiverSquare = 0;
+        bouncedSinceHit = false;
+        SetStatus("Opponent Return");
     }
 
     public void OnBallFloorStay(Collision collision)
@@ -378,8 +560,10 @@ public sealed class SoloPracticeCourt : MonoBehaviour
         rallyActive = false;
         ball.linearVelocity = Vector3.zero;
         ball.angularVelocity = Vector3.zero;
-        ball.isKinematic = true;
-        nextServeTime = Time.time + pointResetDelay;
+        ParkBall();
+        lastPointEndTime = Time.time;
+        waitingAfterPoint = true;
+        nextServeTime = lastPointEndTime + autoServeInterval;
         SetStatus(message);
     }
 
