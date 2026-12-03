@@ -350,7 +350,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
         if (!hasBouncedSinceLastHit ||
             (!IsSoloPractice && (currentBallSquare != hitterRole || bounceCountInCurrentSquare != 1)))
         {
-            EliminateForFault(hitterRole, "The player hit the ball before it bounced once in their square.");
+            EliminateForFault(hitterRole, "The player hit the ball before it bounced once in their square.", false);
             return false;
         }
 
@@ -451,7 +451,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
         }
 
         SquareRole hitter = lastHitterSquare;
-        if (EliminateForFault(hitter, reason))
+        if (EliminateForFault(hitter, reason, false))
             networkBall?.NotifyOutOfBoundsHaptic(hitter);
     }
 
@@ -488,7 +488,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
         court?.TeleportAllPlayersToAssignedQuadrants();
     }
 
-    private bool EliminateForFault(SquareRole role, string reason)
+    private bool EliminateForFault(SquareRole role, string reason, bool creditLastHitter = true)
     {
         if (Time.frameCount == lastEliminationFrame ||
             !HasGameplayAuthority ||
@@ -503,7 +503,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
         lastEliminationFrame = Time.frameCount;
         serveFaultCount = 0;
         Debug.LogWarning($"[FourSquare] RULE VIOLATION: {reason} Eliminating role {role}.", this);
-        if (!gameStateManager.EliminatePlayer(role))
+        if (!gameStateManager.EliminatePlayer(role, creditLastHitter ? lastHitterSquare : SquareRole.Spectator))
             return false;
 
         CaptureRankingSnapshot();
@@ -685,7 +685,8 @@ public sealed class FoursquareGameManager : MonoBehaviour
                 player.currentRole)
             {
                 score = player.score,
-                eliminationsCount = player.eliminationsCount
+                eliminationsCount = player.eliminationsCount,
+                knockoutsCount = player.knockoutsCount
             });
         }
 

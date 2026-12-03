@@ -58,10 +58,27 @@ public class GameStateManager : MonoBehaviour
             return;
         }
         Instance = this;
+        MatchResults.Clear();
         if (ballSpawnPoint == null)
         {
             ballSpawnPoint = transform.Find("Ball Spawn Point");
         }
+    }
+
+    private void LateUpdate()
+    {
+        if (hasGameStarted)
+            MatchResults.Capture(playerList);
+    }
+
+    private void OnDestroy()
+    {
+        if (Instance != this)
+            return;
+
+        if (hasGameStarted)
+            MatchResults.Capture(playerList);
+        Instance = null;
     }
 
     private void Start()
@@ -197,6 +214,8 @@ public class GameStateManager : MonoBehaviour
 
     public void UnregisterNetworkPlayer(PlayerRef playerRef)
     {
+        if (hasGameStarted)
+            MatchResults.Capture(playerList);
         string playerId = playerRef.ToString();
         bool removed = networkPlayers.Remove(playerId);
         playerList.RemoveAll(player => player != null && player.playerId == playerId);
@@ -213,6 +232,8 @@ public class GameStateManager : MonoBehaviour
 
     public void ClearNetworkPlayers()
     {
+        if (hasGameStarted)
+            MatchResults.Capture(playerList);
         networkPlayers.Clear();
         playerList.Clear();
         InitializeDictionary();
@@ -225,11 +246,12 @@ public class GameStateManager : MonoBehaviour
             if (player.playerId == networkPlayer.PlayerId)
             {
                 player.currentRole = networkPlayer.PlayerRole;
+                player.playerName = networkPlayer.DisplayName;
                 return;
             }
         }
 
-        playerList.Add(new FourSquarePlayer(networkPlayer.PlayerId, "Player " + networkPlayer.PlayerId,
+        playerList.Add(new FourSquarePlayer(networkPlayer.PlayerId, networkPlayer.DisplayName,
             networkPlayer.PlayerRole));
     }
 
@@ -466,7 +488,7 @@ public class GameStateManager : MonoBehaviour
             SquareRole role = (SquareRole)((int)SquareRole.King - i);
             networkPlayer.RequestRole(role);
             networkPlayers[networkPlayer.PlayerId] = networkPlayer;
-            playerList.Add(new FourSquarePlayer(networkPlayer.PlayerId, "Player " + networkPlayer.PlayerId, role));
+            playerList.Add(new FourSquarePlayer(networkPlayer.PlayerId, networkPlayer.DisplayName, role));
         }
 
         InitializeDictionary();
@@ -635,15 +657,22 @@ public class GameStateManager : MonoBehaviour
         if (activePlayers.TryGetValue(role, out FourSquarePlayer player))
         {
             player.score += points;
+            PublishMatchScore(player);
             OnScoreUpdated?.Invoke(player.playerId, player.score);
         }
+    }
+
+    public void PublishMatchScore(FourSquarePlayer player)
+    {
+        if (player != null && networkPlayers.TryGetValue(player.playerId, out FourSquareFusionPlayer networkPlayer))
+            NetworkBallController.Instance?.SetMatchScore(networkPlayer.AuthorityPlayer, player.score);
     }
 
     /// <summary>
     /// Call when a player makes a fault or gets eliminated.
     /// The eliminated player moves to the lowest occupied rank, and lower-ranked players move up.
     /// </summary>
-    public bool EliminatePlayer(SquareRole eliminatedRole)
+    public bool EliminatePlayer(SquareRole eliminatedRole, SquareRole knockoutRole = SquareRole.Spectator)
     {
         if (!activePlayers.TryGetValue(eliminatedRole, out FourSquarePlayer faultPlayer))
         {
@@ -657,7 +686,25 @@ public class GameStateManager : MonoBehaviour
             $"[RoleTrace] Elimination received: playerId='{faultPlayer.playerId}', " +
             $"role={eliminatedRole}, gameStarted={hasGameStarted}.",
             this);
-        faultPlayer.eliminationsCount++;
+        FourSquarePlayer knockoutPlayer = null;
+        if (knockoutRole != eliminatedRole && knockoutRole != SquareRole.Spectator)
+            activePlayers.TryGetValue(knockoutRole, out knockoutPlayer);
+
+        NetworkBallController ball = NetworkBallController.Instance;
+        if (ball != null && ball.IsNetworked &&
+            networkPlayers.TryGetValue(faultPlayer.playerId, out FourSquareFusionPlayer victim))
+        {
+            PlayerRef attacker = PlayerRef.None;
+            if (knockoutPlayer != null && networkPlayers.TryGetValue(knockoutPlayer.playerId, out FourSquareFusionPlayer hitter))
+                attacker = hitter.AuthorityPlayer;
+            ball.RecordElimination(victim.AuthorityPlayer, attacker);
+        }
+        else
+        {
+            faultPlayer.eliminationsCount++;
+            if (knockoutPlayer != null)
+                knockoutPlayer.knockoutsCount++;
+        }
 
         List<FourSquarePlayer> rankingSnapshot = playerList.FindAll(
             player => player != null
@@ -685,6 +732,17 @@ public class GameStateManager : MonoBehaviour
 
         RotateRoles(faultPlayer, rankingSnapshot);
         return true;
+    }
+
+    public void ApplyMatchStats(PlayerRef playerRef, int score, int timesEliminated, int knockouts)
+    {
+        FourSquarePlayer player = playerList.Find(candidate => candidate != null && candidate.playerId == playerRef.ToString());
+        if (player == null)
+            return;
+
+        player.score = score;
+        player.eliminationsCount = timesEliminated;
+        player.knockoutsCount = knockouts;
     }
 
     private void RotateRoles(

@@ -160,9 +160,7 @@ MonoBehaviour:
   head: {fileID: 5534698580290380372}
   leftHand: {fileID: 687757885639206756}
   rightHand: {fileID: 9134842610072369237}
-  avatarRenderers:
-  - {fileID: 4297574636729099772}
-  - {fileID: 3697404328519084993}
+  avatarRenderers: []
   showLocalAvatar: 1
   lobbyTitleFont: {fileID: 11400000, guid: d919a96f81b082a4b89371c400f677b0, type: 2}
   lobbyTitleMaterial: {fileID: 5407932522666933960, guid: d919a96f81b082a4b89371c400f677b0, type: 2}

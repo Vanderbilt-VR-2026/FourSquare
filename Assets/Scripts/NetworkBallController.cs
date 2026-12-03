@@ -6,6 +6,13 @@ using UnityEngine.Rendering;
 using TMPro;
 using Fusion;
 
+public struct NetworkMatchStats : INetworkStruct
+{
+    public int Score;
+    public int TimesEliminated;
+    public int Knockouts;
+}
+
 /// <summary>
 /// Authoritative networked ball controller for Photon Fusion Shared Mode.
 /// State Authority (Shared Mode Master Client) simulates dynamic Rigidbody physics,
@@ -24,6 +31,7 @@ public class NetworkBallController : NetworkBehaviour
     [Networked] public int NetworkGamePhase { get; set; }
     [Networked] public Vector3 NetworkServeAnchorPosition { get; set; }
     [Networked] public NetworkBool NetworkPreServeNudgeActive { get; set; }
+    [Networked, Capacity(16)] private NetworkDictionary<PlayerRef, NetworkMatchStats> MatchStats => default;
 
     [Header("Court & Physics References")]
     [SerializeField] private CourtTargetManager courtTargetManager;
@@ -190,6 +198,69 @@ public class NetworkBallController : NetworkBehaviour
     public bool HasGameplayAuthority =>
         Object == null || !Object.IsValid || Object.HasStateAuthority;
     public bool IsNetworked => Object != null && Object.IsValid;
+
+    public void SetMatchScore(PlayerRef player, int score)
+    {
+        if (!IsNetworked || !HasGameplayAuthority || player == PlayerRef.None)
+            return;
+
+        NetworkMatchStats stats = GetMatchStats(player);
+        stats.Score = score;
+        SaveMatchStats(player, stats);
+    }
+
+    public void RecordElimination(PlayerRef victim, PlayerRef attacker)
+    {
+        if (!IsNetworked || victim == PlayerRef.None)
+            return;
+
+        if (HasGameplayAuthority)
+            RecordEliminationAsAuthority(victim, attacker);
+        else
+            RPC_RequestRecordElimination(victim);
+    }
+
+    [Rpc(RpcSources.All, RpcTargets.StateAuthority)]
+    private void RPC_RequestRecordElimination(PlayerRef victim, RpcInfo info = default)
+    {
+        if (info.Source != victim)
+        {
+            Debug.LogWarning("Ignoring an elimination request for another player.", this);
+            return;
+        }
+
+        RecordEliminationAsAuthority(victim, PlayerRef.None);
+    }
+
+    private void RecordEliminationAsAuthority(PlayerRef victim, PlayerRef attacker)
+    {
+        NetworkMatchStats victimStats = GetMatchStats(victim);
+        victimStats.TimesEliminated++;
+        SaveMatchStats(victim, victimStats);
+        if (attacker != PlayerRef.None && attacker != victim)
+        {
+            NetworkMatchStats attackerStats = GetMatchStats(attacker);
+            attackerStats.Knockouts++;
+            SaveMatchStats(attacker, attackerStats);
+        }
+    }
+
+    private NetworkMatchStats GetMatchStats(PlayerRef player)
+    {
+        return MatchStats.TryGet(player, out NetworkMatchStats stats) ? stats : default;
+    }
+
+    private void SaveMatchStats(PlayerRef player, NetworkMatchStats stats)
+    {
+        if (!MatchStats.ContainsKey(player) && MatchStats.Count >= MatchStats.Capacity)
+        {
+            Debug.LogError("Cannot record match stats: the network scoreboard is full.", this);
+            return;
+        }
+
+        MatchStats.Set(player, stats);
+        GameStateManager.Instance?.ApplyMatchStats(player, stats.Score, stats.TimesEliminated, stats.Knockouts);
+    }
 
     public void RequestJoinNextRound()
     {
@@ -402,6 +473,9 @@ public class NetworkBallController : NetworkBehaviour
         GameStateManager manager = GameStateManager.Instance;
         if (manager == null)
             return;
+
+        foreach (var entry in MatchStats)
+            manager.ApplyMatchStats(entry.Key, entry.Value.Score, entry.Value.TimesEliminated, entry.Value.Knockouts);
 
         bool gameStarted = NetworkGameStarted;
         if (hasAppliedGameStartedState && lastAppliedGameStartedState == gameStarted)

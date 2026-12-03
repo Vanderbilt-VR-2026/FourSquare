@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
@@ -12,6 +14,13 @@ public class EndScreenUI : MonoBehaviour
     [Header("Panels")]
     [SerializeField] private GameObject endScreenPanel;
 
+    [Header("Scoreboard Style")]
+    [SerializeField] private TMP_FontAsset bodyFont;
+    [SerializeField] private Material bodyMaterial;
+    [SerializeField] private TMP_FontAsset emphasisFont;
+    [SerializeField] private Material emphasisMaterial;
+    [SerializeField] private Sprite panelOutlineSprite;
+
     [Header("VR Menu Placement")]
     [SerializeField] private Transform playerCamera;
     [SerializeField] private Transform menuCanvas;
@@ -24,6 +33,7 @@ public class EndScreenUI : MonoBehaviour
 
     private IEnumerator Start()
     {
+        BuildScoreboard();
         // Hide all UI panels while XR tracking initializes.
         // This prevents the menu from briefly appearing
         // backwards before it is positioned correctly.
@@ -39,6 +49,81 @@ public class EndScreenUI : MonoBehaviour
 
         // Show only the main End Screen.
         ShowEndScreen();
+    }
+
+    private void BuildScoreboard()
+    {
+        if (endScreenPanel == null || bodyFont == null || bodyMaterial == null ||
+            emphasisFont == null || emphasisMaterial == null || panelOutlineSprite == null)
+        {
+            Debug.LogError("End scoreboard requires its panel, Room Code fonts, materials, and outline sprite.", this);
+            return;
+        }
+
+        GameObject outlineObject = new GameObject("Panel Outline", typeof(RectTransform), typeof(Image));
+        outlineObject.transform.SetParent(endScreenPanel.transform, false);
+        outlineObject.transform.SetAsFirstSibling();
+        RectTransform outlineRect = (RectTransform)outlineObject.transform;
+        outlineRect.anchorMin = Vector2.zero;
+        outlineRect.anchorMax = Vector2.one;
+        outlineRect.offsetMin = Vector2.zero;
+        outlineRect.offsetMax = Vector2.zero;
+        Image outline = outlineObject.GetComponent<Image>();
+        outline.sprite = panelOutlineSprite;
+        outline.type = Image.Type.Sliced;
+        outline.color = new Color(0.22f, 0.74f, 0.97f, 0.7f);
+        outline.raycastTarget = false;
+
+        CreateScoreText("Player Header", "PLAYER", -255f, 155f, 205f, 48f, 23f, true);
+        CreateScoreText("Score Header", "SCORE", -95f, 155f, 110f, 48f, 23f, true);
+        CreateScoreText("Times Eliminated Header", "TIMES\nELIMINATED", 65f, 155f, 170f, 58f, 21f, true);
+        CreateScoreText("Knockouts Header", "ELIMINATIONS /\nKNOCKOUTS", 250f, 155f, 190f, 58f, 21f, true);
+
+        List<FourSquarePlayer> players = new List<FourSquarePlayer>(MatchResults.Players);
+        players.Sort((left, right) =>
+        {
+            int scoreOrder = right.score.CompareTo(left.score);
+            return scoreOrder != 0 ? scoreOrder : string.CompareOrdinal(left.playerName, right.playerName);
+        });
+
+        if (players.Count == 0)
+        {
+            CreateScoreText("No Results", "NO MATCH RESULTS AVAILABLE", 0f, 35f, 680f, 60f, 26f, false);
+            return;
+        }
+
+        for (int i = 0; i < players.Count; i++)
+        {
+            FourSquarePlayer player = players[i];
+            float y = 95f - i * 58f;
+            CreateScoreText("Player", player.playerName, -255f, y, 205f, 48f, 26f, false);
+            CreateScoreText("Score", player.score.ToString(), -95f, y, 110f, 48f, 29f, true);
+            CreateScoreText("Times Eliminated", player.eliminationsCount.ToString(), 65f, y, 170f, 48f, 29f, true);
+            CreateScoreText("Knockouts", player.knockoutsCount.ToString(), 250f, y, 190f, 48f, 29f, true);
+        }
+    }
+
+    private void CreateScoreText(string objectName, string value, float x, float y,
+        float width, float height, float size, bool emphasis)
+    {
+        GameObject textObject = new GameObject(objectName, typeof(RectTransform), typeof(TextMeshProUGUI));
+        textObject.transform.SetParent(endScreenPanel.transform, false);
+        RectTransform rect = (RectTransform)textObject.transform;
+        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = new Vector2(x, y);
+        rect.sizeDelta = new Vector2(width, height);
+        TMP_Text text = textObject.GetComponent<TMP_Text>();
+        text.font = emphasis ? emphasisFont : bodyFont;
+        text.fontSharedMaterial = emphasis ? emphasisMaterial : bodyMaterial;
+        text.fontSize = size;
+        text.enableAutoSizing = true;
+        text.fontSizeMin = 14f;
+        text.fontSizeMax = size;
+        text.color = emphasis ? new Color(0.22f, 0.74f, 0.97f, 1f) : Color.white;
+        text.alignment = TextAlignmentOptions.Center;
+        text.raycastTarget = false;
+        text.richText = false;
+        text.text = value;
     }
 
     private void OnEnable()

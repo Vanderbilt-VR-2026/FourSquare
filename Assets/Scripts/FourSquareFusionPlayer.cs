@@ -153,6 +153,11 @@ public class FourSquareFusionPlayer : NetworkBehaviour
             if (foundStickman != null) stickmanTransform = foundStickman;
         }
 
+        if (avatarRenderers == null || avatarRenderers.Length == 0 || System.Array.TrueForAll(avatarRenderers, renderer => renderer == null))
+        {
+            avatarRenderers = GetComponentsInChildren<Renderer>(true);
+        }
+
         if (stickmanTransform != null)
         {
             if (mixamoAnimator == null) mixamoAnimator = stickmanTransform.GetComponent<Animator>();
@@ -169,11 +174,6 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         if (ikRightHandTarget == null) Debug.LogError("FourSquareFusionPlayer could not find Stickman/IK_Rig/RightHandTarget.", this);
 
         CreateSquareHead();
-        if (avatarRenderers == null || avatarRenderers.Length == 0 || System.Array.TrueForAll(avatarRenderers, renderer => renderer == null))
-        {
-            avatarRenderers = GetComponentsInChildren<Renderer>(true);
-        }
-
         rigCamera = head != null ? head.GetComponent<Camera>() : GetComponentInChildren<Camera>(true);
         handMarkers = GetComponentsInChildren<BallHandMarker>(true);
         foreach (BallHandMarker handMarker in handMarkers)

@@ -239,7 +239,8 @@ public class CourtLeaderboardBillboard : MonoBehaviour
         }
         previousGameStarted = gameStarted;
 
-        if (gameStarted)
+        NetworkBallController ball = NetworkBallController.Instance;
+        if (gameStarted && (ball == null || !ball.IsNetworked || ball.HasGameplayAuthority))
         {
             AccrueRoleScores(manager);
         }
@@ -314,6 +315,7 @@ public class CourtLeaderboardBillboard : MonoBehaviour
             if (wholePoints > 0)
             {
                 player.score += wholePoints;
+                manager.PublishMatchScore(player);
                 fractionalPoints -= wholePoints;
             }
 
