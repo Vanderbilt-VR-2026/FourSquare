@@ -1,5 +1,12 @@
 using UnityEngine;
 
+public enum BallHandSide
+{
+    Unknown,
+    Left,
+    Right
+}
+
 public class BallHandMarker : MonoBehaviour
 {
     [SerializeField] private float handColliderRadius = 0.08f;
@@ -10,7 +17,13 @@ public class BallHandMarker : MonoBehaviour
     [SerializeField, Min(1f)] private float maximumTrackingSpeed = 8f;
 
     public SquareRole PlayerRole => playerRole;
+    public BallHandSide HandSide { get; private set; }
     public Vector3 Velocity { get; private set; }
+
+    public void SetHandSide(BallHandSide side)
+    {
+        HandSide = side;
+    }
 
     private Vector3 lastUpdatePosition;
     private float lastUpdateTime;

@@ -7112,7 +7112,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0.5}
   m_AnchorMax: {x: 0.5, y: 0.5}
-  m_AnchoredPosition: {x: 0, y: -135}
+  m_AnchoredPosition: {x: 0, y: -220}
   m_SizeDelta: {x: 350, y: 75}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &203716605
@@ -7135,7 +7135,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: New Text
+  m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -7145,7 +7145,7 @@ MonoBehaviour:
   m_fontColor32:
     serializedVersion: 2
     rgba: 4294967295
-  m_fontColor: {r: 1, g: 1, b: 1, a: 1}
+  m_fontColor: {r: 1, g: 0, b: 0, a: 1}
   m_enableVertexGradient: 0
   m_colorMode: 3
   m_fontColorGradient:
@@ -7169,7 +7169,7 @@ MonoBehaviour:
   m_fontSizeMin: 14
   m_fontSizeMax: 22
   m_fontStyle: 0
-  m_HorizontalAlignment: 1
+  m_HorizontalAlignment: 2
   m_VerticalAlignment: 512
   m_textAlignment: 65535
   m_characterSpacing: 0
@@ -7179,7 +7179,7 @@ MonoBehaviour:
   m_lineSpacingMax: 0
   m_paragraphSpacing: 0
   m_charWidthMaxAdj: 0
-  m_TextWrappingMode: 1
+  m_TextWrappingMode: 0
   m_wordWrappingRatios: 0.4
   m_overflowMode: 3
   m_linkedTextComponent: {fileID: 0}
@@ -24166,7 +24166,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0.5, y: 0}
   m_AnchorMax: {x: 0.5, y: 0}
-  m_AnchoredPosition: {x: 80, y: 85}
+  m_AnchoredPosition: {x: 80, y: -220}
   m_SizeDelta: {x: 400, y: 40}
   m_Pivot: {x: 0.5, y: 0}
 --- !u!114 &622194989
@@ -24189,7 +24189,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: New Text
+  m_text: 
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
   m_sharedMaterial: {fileID: 2180264, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
@@ -24199,7 +24199,7 @@ MonoBehaviour:
   m_fontColor32:
     serializedVersion: 2
     rgba: 4294967295
-  m_fontColor: {r: 1, g: 1, b: 1, a: 1}
+  m_fontColor: {r: 1, g: 0, b: 0, a: 1}
   m_enableVertexGradient: 0
   m_colorMode: 3
   m_fontColorGradient:
@@ -24233,7 +24233,7 @@ MonoBehaviour:
   m_lineSpacingMax: 0
   m_paragraphSpacing: 0
   m_charWidthMaxAdj: 0
-  m_TextWrappingMode: 1
+  m_TextWrappingMode: 0
   m_wordWrappingRatios: 0.4
   m_overflowMode: 3
   m_linkedTextComponent: {fileID: 0}
@@ -39412,7 +39412,6 @@ GameObject:
   m_Component:
   - component: {fileID: 1076665807}
   - component: {fileID: 1076665808}
-  - component: {fileID: 1076665809}
   m_Layer: 0
   m_Name: GameStateManager
   m_TagString: Untagged
@@ -39456,37 +39455,6 @@ MonoBehaviour:
   ballSpawnDelay: 0.5
   hasGameStarted: 0
   playerList: []
---- !u!114 &1076665809
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1076665806}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 2f62ba1182c934aba9994c871e63a3fd, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::StartScreenUI
-  createRoomButton: {fileID: 269832108}
-  joinRoomButton: {fileID: 529881805}
-  quitButton: {fileID: 224035037}
-  joinRoomBackButton: {fileID: 772261963}
-  joinRoomConfirmButton: {fileID: 126247433}
-  startScreenPanel: {fileID: 1490305357}
-  joinRoomPanel: {fileID: 1802392599}
-  playerCamera: {fileID: 1136803573}
-  menuCanvas: {fileID: 1893488806}
-  menuDistance: 2
-  trackingInitializationTimeout: 5
-  roomCodeManager: {fileID: 1057470867}
-  roomCodeInputField: {fileID: 628152953}
-  connectionStatusText: {fileID: 622194989}
-  joinConnectionStatusText: {fileID: 203716605}
-  multiplayerRoomManager: {fileID: 1993663997}
-  normalStatusColor: {r: 0, g: 0, b: 0, a: 1}
-  errorStatusColor: {r: 0.8, g: 0.12, b: 0.12, a: 1}
-  successStatusColor: {r: 0.05, g: 0.45, b: 0.2, a: 1}
 --- !u!43 &1079551080
 Mesh:
   m_ObjectHideFlags: 0
@@ -42129,9 +42097,15 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::VoiceMusicDucking
   audioMixer: {fileID: 24100000, guid: 3e7ade205ba45430c9f792161d57660c, type: 2}
+  exposedMusicVolume: MusicVolume
   normalVolumeDb: 0
   speakingVolumeDb: -15
-  fadeSpeed: 20
+  fadeDownSeconds: 0.25
+  fadeUpSeconds: 1
+  silenceHoldSeconds: 0.5
+  detectLocalRecorder: 1
+  detectRemoteSpeakerPlayback: 0
+  rescanInterval: 1
 --- !u!114 &1127814416
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -62482,7 +62456,6 @@ GameObject:
   - component: {fileID: 1660729396}
   - component: {fileID: 1660729397}
   - component: {fileID: 1660729398}
-  - component: {fileID: 1660729399}
   m_Layer: 0
   m_Name: _Managers
   m_TagString: Untagged
@@ -62541,18 +62514,6 @@ MonoBehaviour:
   horizontalOffset: 0
   verticalOffset: 0.75
   forwardOffset: -0.2
---- !u!114 &1660729399
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1660729395}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: f6373381a1be64819bdb9772166ea223, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::Player2Test
 --- !u!1 &1664605602
 GameObject:
   m_ObjectHideFlags: 0
@@ -70344,20 +70305,20 @@ MonoBehaviour:
   quitButton: {fileID: 224035037}
   joinRoomBackButton: {fileID: 772261963}
   joinRoomConfirmButton: {fileID: 126247433}
+  howToPlayButton: {fileID: 0}
+  howToPlayBackButton: {fileID: 0}
   startScreenPanel: {fileID: 1490305357}
   joinRoomPanel: {fileID: 1802392599}
+  howToPlayPanel: {fileID: 0}
   playerCamera: {fileID: 1136803573}
   menuCanvas: {fileID: 1893488806}
   menuDistance: 2
   trackingInitializationTimeout: 5
   roomCodeManager: {fileID: 1057470867}
   roomCodeInputField: {fileID: 628152953}
-  connectionStatusText: {fileID: 0}
-  joinConnectionStatusText: {fileID: 0}
+  connectionStatusText: {fileID: 622194989}
+  joinConnectionStatusText: {fileID: 203716605}
   multiplayerRoomManager: {fileID: 1993663997}
-  normalStatusColor: {r: 0, g: 0, b: 0, a: 1}
-  errorStatusColor: {r: 0.8, g: 0.12, b: 0.12, a: 1}
-  successStatusColor: {r: 0.05, g: 0.45, b: 0.2, a: 1}
 --- !u!1 &1893848270
 GameObject:
   m_ObjectHideFlags: 0

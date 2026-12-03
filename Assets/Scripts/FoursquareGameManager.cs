@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using Fusion;
 using UnityEngine;
 
 public enum FoursquareGameState
@@ -13,6 +15,9 @@ public enum FoursquareGameState
 [DisallowMultipleComponent]
 public sealed class FoursquareGameManager : MonoBehaviour
 {
+    private const float PlayerTeleportTimeout = 5f;
+    private const float PlayerTeleportPollInterval = 0.1f;
+
     public static FoursquareGameManager Instance { get; private set; }
 
     [Header("Gameplay References")]
@@ -22,12 +27,14 @@ public sealed class FoursquareGameManager : MonoBehaviour
     [SerializeField] private NetworkBallController networkBall;
 
     private readonly List<FourSquarePlayer> rankingSnapshot = new List<FourSquarePlayer>();
+    private readonly List<PlayerRef> queuedPlayersForNextRound = new List<PlayerRef>();
     private FoursquareGameState currentState = FoursquareGameState.WaitingToStart;
     private SquareRole lastBouncedRole = SquareRole.Spectator;
     private SquareRole lastPlayerRole = SquareRole.King;
     private int bounceCount;
     private int lastTrackedSquareIndex = -1;
     private int lastEliminationFrame = -1;
+    private bool isPreparingNextServe;
 
     public event Action<FoursquareGameState> OnStateChanged;
     public event Action<SquareRole> OnPlayerEliminated;
@@ -135,6 +142,47 @@ public sealed class FoursquareGameManager : MonoBehaviour
         gameStateManager.StartGame();
     }
 
+    public bool TryQueuePlayerForNextRound(PlayerRef playerRef)
+    {
+        if (!HasGameplayAuthority ||
+            playerRef == PlayerRef.None ||
+            gameStateManager == null ||
+            !gameStateManager.HasGameStarted ||
+            currentState == FoursquareGameState.WaitingToStart ||
+            isPreparingNextServe)
+        {
+            return false;
+        }
+
+        FourSquareFusionPlayer joiningPlayer = FindNetworkPlayer(playerRef);
+        if (joiningPlayer == null || joiningPlayer.PlayerRole != SquareRole.Spectator)
+            return false;
+
+        if (!queuedPlayersForNextRound.Contains(playerRef))
+            queuedPlayersForNextRound.Add(playerRef);
+
+        return true;
+    }
+
+    public void RemoveQueuedPlayer(PlayerRef playerRef)
+    {
+        if (HasGameplayAuthority)
+            queuedPlayersForNextRound.Remove(playerRef);
+    }
+
+    private static FourSquareFusionPlayer FindNetworkPlayer(PlayerRef playerRef)
+    {
+        FourSquareFusionPlayer[] players =
+            FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
+        foreach (FourSquareFusionPlayer player in players)
+        {
+            if (player != null && player.PlayerId == playerRef.ToString())
+                return player;
+        }
+
+        return null;
+    }
+
     public void RegisterBallBounce(SquareRole role)
     {
         if (currentState != FoursquareGameState.Playing || !HasGameplayAuthority)
@@ -222,7 +270,8 @@ public sealed class FoursquareGameManager : MonoBehaviour
 
         if (targetSquareIndex < 0 || targetSquareIndex >= FoursquareCourt.SquareCount)
         {
-            EliminateForFault(hitterRole, "The player hit the ball out of bounds.");
+            if (EliminateForFault(hitterRole, "The player hit the ball out of bounds."))
+                networkBall?.NotifyOutOfBoundsHaptic(hitterRole);
             return false;
         }
 
@@ -279,7 +328,8 @@ public sealed class FoursquareGameManager : MonoBehaviour
         SquareRole responsibleRole = IsActiveRole(lastPlayerRole)
             ? lastPlayerRole
             : lastBouncedRole;
-        EliminateForFault(responsibleRole, "The ball left the court.");
+        if (EliminateForFault(responsibleRole, "The ball left the court."))
+            networkBall?.NotifyOutOfBoundsHaptic(responsibleRole);
     }
 
     public void ApplyNetworkState(int stateValue)
@@ -313,7 +363,7 @@ public sealed class FoursquareGameManager : MonoBehaviour
         court?.TeleportAllPlayersToAssignedQuadrants();
     }
 
-    private void EliminateForFault(SquareRole role, string reason)
+    private bool EliminateForFault(SquareRole role, string reason)
     {
         if (Time.frameCount == lastEliminationFrame ||
             !HasGameplayAuthority ||
@@ -322,21 +372,21 @@ public sealed class FoursquareGameManager : MonoBehaviour
         {
             if (!IsActiveRole(role) || gameStateManager == null)
                 Debug.LogWarning($"Cannot apply Four Square fault: {reason} Responsible role={role}.", this);
-            return;
+            return false;
         }
 
         lastEliminationFrame = Time.frameCount;
         Debug.LogWarning($"[FourSquare] RULE VIOLATION: {reason} Eliminating role {role}.", this);
         if (!gameStateManager.EliminatePlayer(role))
-            return;
+            return false;
 
         CaptureRankingSnapshot();
         OnPlayerEliminated?.Invoke(role);
         SetState(FoursquareGameState.RoundOver);
         BroadcastState(FoursquareGameState.RoundOver);
         court?.TeleportAllPlayersToAssignedQuadrants();
-        networkBall?.ResetBall();
         ResetRuleState();
+        StartNextServeAfterRound();
         if (networkBall != null)
         {
             Debug.Log(
@@ -344,6 +394,8 @@ public sealed class FoursquareGameManager : MonoBehaviour
                 $"the ball is reset for the King serve at {networkBall.transform.position}.",
                 networkBall);
         }
+
+        return true;
     }
 
     private void HandleEmptySquareDoubleBounce(string squareName)
@@ -357,8 +409,130 @@ public sealed class FoursquareGameManager : MonoBehaviour
         SetState(FoursquareGameState.RoundOver);
         BroadcastState(FoursquareGameState.RoundOver);
         court?.TeleportAllPlayersToAssignedQuadrants();
+        ResetRuleState();
+        StartNextServeAfterRound();
+    }
+
+    private void StartNextServeAfterRound()
+    {
+        if (isPreparingNextServe)
+            return;
+
+        List<QueuedPlayerPromotion> promotions = AssignQueuedPlayers();
+        if (promotions.Count == 0)
+        {
+            networkBall?.ResetBall();
+            return;
+        }
+
+        isPreparingNextServe = true;
+        StartCoroutine(CompleteRoundTransition(promotions));
+    }
+
+    private List<QueuedPlayerPromotion> AssignQueuedPlayers()
+    {
+        List<QueuedPlayerPromotion> promotions = new List<QueuedPlayerPromotion>();
+        HashSet<SquareRole> reservedRoles = new HashSet<SquareRole>();
+        PlayerRef[] queuedSnapshot = queuedPlayersForNextRound.ToArray();
+
+        foreach (PlayerRef queuedPlayer in queuedSnapshot)
+        {
+            FourSquareFusionPlayer joiningPlayer = FindNetworkPlayer(queuedPlayer);
+            if (joiningPlayer == null)
+            {
+                queuedPlayersForNextRound.Remove(queuedPlayer);
+                networkBall?.BroadcastJoinQueueStatus(queuedPlayer, false, false);
+                continue;
+            }
+
+            if (joiningPlayer.PlayerRole != SquareRole.Spectator)
+            {
+                queuedPlayersForNextRound.Remove(queuedPlayer);
+                networkBall?.BroadcastJoinQueueStatus(queuedPlayer, false, true);
+                continue;
+            }
+
+            if (gameStateManager.TryAssignLateJoinRole(
+                    joiningPlayer, reservedRoles, out SquareRole assignedRole))
+            {
+                reservedRoles.Add(assignedRole);
+                promotions.Add(new QueuedPlayerPromotion(queuedPlayer, joiningPlayer, assignedRole));
+            }
+        }
+
+        return promotions;
+    }
+
+    private IEnumerator CompleteRoundTransition(List<QueuedPlayerPromotion> promotions)
+    {
+        float elapsed = 0f;
+        bool playersReady = false;
+        while (elapsed < PlayerTeleportTimeout)
+        {
+            if (!HasGameplayAuthority)
+            {
+                isPreparingNextServe = false;
+                yield break;
+            }
+
+            if (ArePromotedPlayersAtAssignedSquares(promotions))
+            {
+                playersReady = true;
+                break;
+            }
+
+            yield return new WaitForSecondsRealtime(PlayerTeleportPollInterval);
+            elapsed += PlayerTeleportPollInterval;
+        }
+
+        if (!playersReady)
+        {
+            Debug.LogWarning(
+                $"Queued player teleport did not finish within {PlayerTeleportTimeout:F0} seconds; " +
+                "continuing to the next serve.",
+                this);
+        }
+
+        foreach (QueuedPlayerPromotion promotion in promotions)
+        {
+            queuedPlayersForNextRound.Remove(promotion.PlayerRef);
+            networkBall?.BroadcastJoinQueueStatus(promotion.PlayerRef, false, true);
+        }
+
         networkBall?.ResetBall();
         ResetRuleState();
+        isPreparingNextServe = false;
+    }
+
+    private static bool ArePromotedPlayersAtAssignedSquares(
+        List<QueuedPlayerPromotion> promotions)
+    {
+        foreach (QueuedPlayerPromotion promotion in promotions)
+        {
+            if (promotion.Player == null || promotion.Player.PlayerRole != promotion.Role)
+                return false;
+        }
+
+        FourSquareFusionPlayer[] players =
+            FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
+        return PlayerJoinCourt.ArePlayersAtAssignedSquares(players, out _);
+    }
+
+    private readonly struct QueuedPlayerPromotion
+    {
+        public readonly PlayerRef PlayerRef;
+        public readonly FourSquareFusionPlayer Player;
+        public readonly SquareRole Role;
+
+        public QueuedPlayerPromotion(
+            PlayerRef playerRef,
+            FourSquareFusionPlayer player,
+            SquareRole role)
+        {
+            PlayerRef = playerRef;
+            Player = player;
+            Role = role;
+        }
     }
 
     private bool TryGetPlayerInSquare(
