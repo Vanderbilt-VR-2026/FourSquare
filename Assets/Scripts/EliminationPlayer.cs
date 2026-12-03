@@ -349,18 +349,7 @@ public class EliminationPlayer : NetworkBehaviour
             return;
         }
 
-        CharacterController characterController = GetComponent<CharacterController>();
-        if (characterController != null)
-        {
-            characterController.enabled = false;
-        }
-
-        xrOrigin.transform.SetPositionAndRotation(spawnPoint.position, spawnPoint.rotation);
-
-        if (characterController != null)
-        {
-            characterController.enabled = true;
-        }
+        TeleportTo(spawnPoint.position, spawnPoint.rotation);
     }
 
     public void TeleportNetworkPlayer(Transform spawnPoint)
@@ -400,6 +389,7 @@ public class EliminationPlayer : NetworkBehaviour
         }
 
         CharacterController characterController = GetComponent<CharacterController>();
+        bool wasEnabled = characterController != null && characterController.enabled;
         if (characterController != null)
         {
             characterController.enabled = false;
@@ -409,7 +399,7 @@ public class EliminationPlayer : NetworkBehaviour
 
         if (characterController != null)
         {
-            characterController.enabled = true;
+            characterController.enabled = wasEnabled;
         }
     }
 }

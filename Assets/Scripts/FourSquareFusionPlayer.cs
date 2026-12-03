@@ -1337,6 +1337,12 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         bool isLocal = isFusionRunning
             ? HasLocalAuthority
             : (Object == null || !Object.IsValid || Object.HasInputAuthority);
+        CharacterController controller = GetComponent<CharacterController>();
+        if (controller != null)
+            controller.enabled = isLocal;
+        else
+            Debug.LogError("VR Player requires a CharacterController for locomotion.", this);
+
         if (rigCamera != null) rigCamera.enabled = isLocal;
 
         foreach (AudioListener listener in GetComponentsInChildren<AudioListener>(true))
@@ -1355,7 +1361,8 @@ public class FourSquareFusionPlayer : NetworkBehaviour
             string typeName = behaviour.GetType().Name;
             if (typeName == "TrackedPoseDriver" || typeName == "InputActionManager"
                 || typeName == "ContinuousMoveProvider" || typeName == "SnapTurnProvider"
-                || typeName == "ContinuousTurnProvider" || typeName == "LocomotionMediator")
+                || typeName == "ContinuousTurnProvider" || typeName == "LocomotionMediator"
+                || typeName == "XRBodyTransformer")
             {
                 behaviour.enabled = isLocal;
             }

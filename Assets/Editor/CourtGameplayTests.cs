@@ -1,9 +1,62 @@
 #if UNITY_EDITOR && UNITY_INCLUDE_TESTS
 using NUnit.Framework;
+using System.Reflection;
+using Unity.XR.CoreUtils;
 using UnityEngine;
 
 public sealed class CourtGameplayTests
 {
+    [TestCase(-1f, -1f)]
+    [TestCase(-1f, 1f)]
+    [TestCase(1f, -1f)]
+    [TestCase(1f, 1f)]
+    public void AssignedSquareClampKeepsHeadAndControllerInsideScaledCourt(float xSide, float zSide)
+    {
+        GameObject courtObject = new GameObject("Test court");
+        GameObject boundsObject = new GameObject("Test bounds");
+        GameObject spawnObject = new GameObject("Test square");
+        GameObject rigObject = new GameObject("Test rig");
+        try
+        {
+            courtObject.SetActive(false);
+            PlayerJoinCourt court = courtObject.AddComponent<PlayerJoinCourt>();
+            boundsObject.transform.localScale = new Vector3(3f, 1f, 4f);
+            BoxCollider bounds = boundsObject.AddComponent<BoxCollider>();
+            bounds.size = new Vector3(2f, 1f, 2f);
+            typeof(PlayerJoinCourt).GetField("courtBounds", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(court, bounds);
+            spawnObject.transform.position = new Vector3(xSide, 0f, zSide);
+
+            rigObject.SetActive(false);
+            XROrigin origin = rigObject.AddComponent<XROrigin>();
+            CharacterController controller = rigObject.AddComponent<CharacterController>();
+            controller.radius = 0.4f;
+            GameObject cameraObject = new GameObject("Camera");
+            cameraObject.transform.SetParent(rigObject.transform, false);
+            cameraObject.transform.localPosition = new Vector3(0.7f * xSide, 1.6f, 0.5f * zSide);
+            origin.Camera = cameraObject.AddComponent<Camera>();
+            rigObject.transform.position = new Vector3(3.5f * xSide, 2f, 4.5f * zSide);
+
+            typeof(PlayerJoinCourt).GetMethod("ClampPlayerToSquare", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(court, new object[] { origin, spawnObject.transform });
+
+            Vector3 head = origin.Camera.transform.position;
+            Vector3 capsule = rigObject.transform.TransformPoint(controller.center);
+            Assert.That(head.x * xSide, Is.EqualTo(2.6f).Within(0.001f));
+            Assert.That(head.z * zSide, Is.EqualTo(3.6f).Within(0.001f));
+            Assert.That(capsule.x, Is.EqualTo(head.x).Within(0.001f));
+            Assert.That(capsule.z, Is.EqualTo(head.z).Within(0.001f));
+            Assert.That(rigObject.transform.position.y, Is.EqualTo(2f).Within(0.001f));
+        }
+        finally
+        {
+            Object.DestroyImmediate(rigObject);
+            Object.DestroyImmediate(spawnObject);
+            Object.DestroyImmediate(boundsObject);
+            Object.DestroyImmediate(courtObject);
+        }
+    }
+
     [TestCase(0.1f)]
     [TestCase(20f)]
     public void GuidedReturnSelectsAnOccupiedOpponentDespiteSwingSpeedAndAim(float speed)
