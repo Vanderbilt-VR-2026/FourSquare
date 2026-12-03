@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public enum BallHandSide
@@ -9,6 +10,7 @@ public enum BallHandSide
 
 public class BallHandMarker : MonoBehaviour
 {
+    private static readonly List<BallHandMarker> activeHands = new List<BallHandMarker>();
     [SerializeField] private float handColliderRadius = 0.08f;
     [SerializeField, Min(0.01f)] private float visualCubeSize = 0.12f;
     [SerializeField] private GameObject handVisualPrefab;
@@ -19,6 +21,13 @@ public class BallHandMarker : MonoBehaviour
     public SquareRole PlayerRole => playerRole;
     public BallHandSide HandSide { get; private set; }
     public Vector3 Velocity { get; private set; }
+    public Vector3 SweepVelocity { get; private set; }
+    public static IReadOnlyList<BallHandMarker> ActiveHands => activeHands;
+    public Collider HitCollider => handCollider;
+    public bool CanDetectHits => trackingActive && handCollider != null && handCollider.enabled;
+    public Vector3 PreviousPosition { get; private set; }
+    public Vector3 SamplePosition { get; private set; }
+    public float HitRadius => handCollider != null ? handCollider.bounds.extents.x : handColliderRadius;
 
     public void SetHandSide(BallHandSide side)
     {
@@ -64,6 +73,33 @@ public class BallHandMarker : MonoBehaviour
         handBody.useGravity = false;
         lastUpdatePosition = transform.position;
         lastUpdateTime = Time.time;
+        PreviousPosition = SamplePosition = transform.position;
+    }
+
+    private void OnEnable()
+    {
+        if (!activeHands.Contains(this))
+            activeHands.Add(this);
+    }
+
+    private void OnDisable()
+    {
+        activeHands.Remove(this);
+    }
+
+    public bool IntersectsSweep(Vector3 ballFrom, Vector3 ballTo, float ballRadius,
+        out Vector3 handContact, out Vector3 ballContact)
+    {
+        Vector3 relativeStart = PreviousPosition - ballFrom;
+        Vector3 relativeDelta = (SamplePosition - PreviousPosition) - (ballTo - ballFrom);
+        float denominator = relativeDelta.sqrMagnitude;
+        float t = denominator > 0.000001f
+            ? Mathf.Clamp01(-Vector3.Dot(relativeStart, relativeDelta) / denominator)
+            : 0f;
+        handContact = Vector3.Lerp(PreviousPosition, SamplePosition, t);
+        ballContact = Vector3.Lerp(ballFrom, ballTo, t);
+        float radius = ballRadius + HitRadius;
+        return CanDetectHits && (handContact - ballContact).sqrMagnitude <= radius * radius;
     }
 
     private void CreateHandVisual()
@@ -208,15 +244,19 @@ public class BallHandMarker : MonoBehaviour
             return;
 
         Vector3 instantVelocity = (transform.position - lastUpdatePosition) / dt;
+        PreviousPosition = lastUpdatePosition;
+        SamplePosition = transform.position;
         lastUpdatePosition = transform.position;
         lastUpdateTime = Time.time;
 
-        if (dt > 0.1f || instantVelocity.magnitude > maximumTrackingSpeed)
+        if (dt > 0.1f || instantVelocity.magnitude > maximumTrackingSpeed * 2f)
         {
             ResetVelocityHistory();
             return;
         }
 
+        instantVelocity = Vector3.ClampMagnitude(instantVelocity, maximumTrackingSpeed);
+        SweepVelocity = instantVelocity;
         recentVelocities[velocityIndex] = instantVelocity;
         velocityIndex = (velocityIndex + 1) % recentVelocities.Length;
         velocitySampleCount = Mathf.Min(velocitySampleCount + 1, recentVelocities.Length);
@@ -233,7 +273,9 @@ public class BallHandMarker : MonoBehaviour
         velocityIndex = 0;
         velocitySampleCount = 0;
         Velocity = Vector3.zero;
+        SweepVelocity = Vector3.zero;
         lastUpdatePosition = transform.position;
         lastUpdateTime = Time.time;
+        PreviousPosition = SamplePosition = transform.position;
     }
 }

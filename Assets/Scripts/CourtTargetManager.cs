@@ -3,7 +3,7 @@ using UnityEngine;
 
 /// <summary>
 /// Calculates a virtual 3x3 target grid for each quadrant of the court.
-/// Square indices are laid out in world X/Z order: 0=minX/minZ (Square 1), 1=maxX/minZ (Square 2),
+/// Square indices are laid out in world X/Z order: 0=maxX/minZ (Square 1), 1=minX/minZ (Square 2),
 /// 2=maxX/maxZ (Square 3), and 3=minX/maxZ (Square 4).
 /// Also manages in-VR visual grid lines, target sub-square indicator, and real-time strike feedback.
 /// </summary>
@@ -131,17 +131,16 @@ public class CourtTargetManager : MonoBehaviour
         bool isLeft = position.x < midX;
         bool isBottom = position.z < midZ;
 
-        if (isLeft && isBottom) return 0;   // Square 1
-        if (!isLeft && isBottom) return 1;  // Square 2
-        if (!isLeft && !isBottom) return 2; // Square 3
-        return 3;                           // Square 4
+        if (!isLeft && isBottom) return 0;
+        if (isLeft && isBottom) return 1;
+        if (!isLeft && !isBottom) return 2;
+        return 3;
     }
 
     public bool TryGetTarget(int sourceSquare, Vector3 strikeOrigin, Vector3 horizontalStrikeDirection,
-        float swingSpeed, out TargetSelection selection)
+        float swingSpeed, out TargetSelection selection, bool guideReturn = false, int targetMask = 15)
     {
         selection = default;
-
         if (!TryGetCourtBounds(out courtBounds))
         {
             selection.isOutOfBounds = true;
@@ -150,50 +149,74 @@ public class CourtTargetManager : MonoBehaviour
             return false;
         }
 
-        // Auto-detect source square from origin if out of bounds or negative
+        bool found = TrySelectGuidedTarget(courtBounds, targetHeightAboveCourt, targetInset,
+            minimumSwingSpeed, maximumSwingSpeed, maximumAimError, sourceSquare,
+            strikeOrigin, horizontalStrikeDirection, swingSpeed, guideReturn, targetMask, out selection);
+        if (!found)
+        {
+            UpdateFeedbackText("OUT OF BOUNDS: " + selection.failureReason, Color.red);
+            return false;
+        }
+
+        ShowTargetIndicator(selection.position, selection.targetSquare, selection.column, selection.row, swingSpeed);
+        return true;
+    }
+
+    public static bool TrySelectGuidedTarget(
+        Bounds bounds, float targetHeight, float inset, float minSpeed, float maxSpeed,
+        float maxAimError, int sourceSquare, Vector3 strikeOrigin, Vector3 strikeDirection,
+        float swingSpeed, bool guideReturn, int targetMask, out TargetSelection selection)
+    {
+        selection = default;
+        if (bounds.size.x <= 0f || bounds.size.z <= 0f || maxSpeed <= minSpeed)
+        {
+            selection.failureReason = "Invalid court bounds or swing-speed range.";
+            return false;
+        }
+
         if (sourceSquare < 0 || sourceSquare >= SquareCount)
         {
-            sourceSquare = GetSquareFromPosition(strikeOrigin);
+            bool east = strikeOrigin.x >= bounds.center.x;
+            bool north = strikeOrigin.z >= bounds.center.z;
+            sourceSquare = east ? (north ? 2 : 0) : (north ? 3 : 1);
         }
         selection.sourceSquare = sourceSquare;
 
-        Vector3 horizontalDirection = Vector3.ProjectOnPlane(horizontalStrikeDirection, Vector3.up);
+        Vector3 horizontalDirection = Vector3.ProjectOnPlane(strikeDirection, Vector3.up);
+        if (guideReturn && horizontalDirection.sqrMagnitude < 0.0001f)
+            horizontalDirection = Vector3.ProjectOnPlane(bounds.center - strikeOrigin, Vector3.up);
+        if (guideReturn && horizontalDirection.sqrMagnitude < 0.0001f)
+            horizontalDirection = Vector3.forward;
         if (horizontalDirection.sqrMagnitude < 0.0001f)
         {
             selection.isOutOfBounds = true;
             selection.failureReason = "The strike direction has no horizontal component.";
-            UpdateFeedbackText("OUT OF BOUNDS: No horizontal direction", Color.red);
             return false;
         }
         horizontalDirection.Normalize();
 
-        // 1. Check underpowered hit (too weak to clear)
-        if (swingSpeed < minimumSwingSpeed)
+        if (guideReturn)
+            swingSpeed = Mathf.Clamp(swingSpeed, minSpeed, maxSpeed);
+        if (swingSpeed < minSpeed)
         {
             selection.isOutOfBounds = true;
             selection.failureReason = $"Too weak ({swingSpeed:0.#} m/s) - failed to clear!";
-            UpdateFeedbackText($"OUT OF BOUNDS!\nToo weak ({swingSpeed:0.#} m/s)", Color.red);
             return false;
         }
-
-        // 2. Check overpowered hit (super fast smash flying out of bounds)
-        if (swingSpeed > maximumSwingSpeed)
+        if (swingSpeed > maxSpeed)
         {
             selection.isOutOfBounds = true;
             selection.failureReason = $"Overpowered smash ({swingSpeed:0.#} m/s) - hit out of court!";
-            UpdateFeedbackText($"OUT OF BOUNDS!\nOverpowered smash ({swingSpeed:0.#} m/s)", Color.red);
             return false;
         }
 
-        // 3. Find the best target square among the other 3 squares and validate aim angle
         int bestTargetSquare = -1;
         float smallestAngle = float.MaxValue;
-
         for (int square = 0; square < SquareCount; square++)
         {
-            if (square == sourceSquare) continue;
+            if (square == sourceSquare || (targetMask & (1 << square)) == 0) continue;
 
-            Vector3 toSquare = Vector3.ProjectOnPlane(GetSquareCenter(square) - strikeOrigin, Vector3.up);
+            Vector3 toSquare = Vector3.ProjectOnPlane(GetSquareCenter(bounds, square, targetHeight) - strikeOrigin, Vector3.up);
             if (toSquare.sqrMagnitude < 0.001f) continue;
 
             float angle = Vector3.Angle(horizontalDirection, toSquare);
@@ -204,17 +227,15 @@ public class CourtTargetManager : MonoBehaviour
             }
         }
 
-        if (bestTargetSquare < 0 || smallestAngle > maximumAimError)
+        if (bestTargetSquare < 0 || (!guideReturn && smallestAngle > maxAimError))
         {
             selection.isOutOfBounds = true;
             selection.failureReason = $"Wild aim ({smallestAngle:0.#}°) - off target!";
-            UpdateFeedbackText($"OUT OF BOUNDS!\nWild aim ({smallestAngle:0.#}°)", Color.red);
             return false;
         }
 
-        // In-bounds hit: calculate intended landing point based on swing speed and direction
-        float normalizedSpeed = Mathf.InverseLerp(minimumSwingSpeed, maximumSwingSpeed, swingSpeed);
-        Vector3 targetCenter = GetSquareCenter(bestTargetSquare);
+        float normalizedSpeed = Mathf.InverseLerp(minSpeed, maxSpeed, swingSpeed);
+        Vector3 targetCenter = GetSquareCenter(bounds, bestTargetSquare, targetHeight);
         float distToTargetCenter = Vector3.Distance(strikeOrigin, targetCenter);
 
         // Sub-square depth offset: -1.15m (shallow front) to +1.15m (deep back)
@@ -231,7 +252,7 @@ public class CourtTargetManager : MonoBehaviour
         {
             for (int col = 0; col < 3; col++)
             {
-                Vector3 subSquarePos = GetTargetPosition(bestTargetSquare, col, row);
+                Vector3 subSquarePos = GetTargetPosition(bounds, bestTargetSquare, col, row, inset, targetHeight);
                 float distSq = Vector3.ProjectOnPlane(subSquarePos - intendedPoint, Vector3.up).sqrMagnitude;
                 if (distSq < closestDistSq)
                 {
@@ -245,10 +266,48 @@ public class CourtTargetManager : MonoBehaviour
         selection.targetSquare = bestTargetSquare;
         selection.column = bestCol;
         selection.row = bestRow;
-        selection.position = GetTargetPosition(bestTargetSquare, bestCol, bestRow);
+        selection.position = GetTargetPosition(bounds, bestTargetSquare, bestCol, bestRow, inset, targetHeight);
         selection.isOutOfBounds = false;
+        return true;
+    }
 
-        ShowTargetIndicator(selection.position, bestTargetSquare, bestCol, bestRow, swingSpeed);
+    private static Vector3 GetSquareCenter(Bounds bounds, int square, float height)
+    {
+        float x = bounds.center.x + (square == 0 || square == 2 ? 1f : -1f) * bounds.size.x * 0.25f;
+        float z = bounds.center.z + (square >= 2 ? 1f : -1f) * bounds.size.z * 0.25f;
+        return new Vector3(x, bounds.center.y + height, z);
+    }
+
+    private static Vector3 GetTargetPosition(Bounds bounds, int square, int column, int row,
+        float inset, float height)
+    {
+        Vector3 center = GetSquareCenter(bounds, square, height);
+        float halfWidth = bounds.size.x * 0.25f;
+        float halfDepth = bounds.size.z * 0.25f;
+        return new Vector3(
+            Mathf.Lerp(center.x - halfWidth + inset, center.x + halfWidth - inset, (column + 0.5f) / 3f),
+            center.y,
+            Mathf.Lerp(center.z - halfDepth + inset, center.z + halfDepth - inset, (row + 0.5f) / 3f));
+    }
+
+    public static bool TryCalculateLaunchVelocity(Vector3 origin, Vector3 target, float strikeSpeed,
+        float minSpeed, float maxSpeed, float minFlightTime, float maxFlightTime, out Vector3 velocity)
+    {
+        velocity = Vector3.zero;
+        Vector3 horizontalDelta = Vector3.ProjectOnPlane(target - origin, Vector3.up);
+        float gravity = -Physics.gravity.y;
+        if (gravity < 0.0001f || horizontalDelta.sqrMagnitude < 0.00000001f ||
+            minFlightTime <= 0f || maxFlightTime < minFlightTime || maxSpeed <= minSpeed)
+            return false;
+
+        float normalizedSpeed = Mathf.InverseLerp(minSpeed, maxSpeed, strikeSpeed);
+        float apex = Mathf.Max(origin.y, target.y) + Mathf.Lerp(0.85f, 1.45f, normalizedSpeed);
+        float riseTime = Mathf.Sqrt(2f * Mathf.Max(0.05f, apex - origin.y) / gravity);
+        float fallTime = Mathf.Sqrt(2f * Mathf.Max(0.05f, apex - target.y) / gravity);
+        float flightTime = Mathf.Clamp((riseTime + fallTime) * Mathf.Lerp(1.15f, 0.90f, normalizedSpeed),
+            minFlightTime, maxFlightTime);
+        velocity = horizontalDelta / flightTime +
+            Vector3.up * ((target.y - origin.y + 0.5f * gravity * flightTime * flightTime) / flightTime);
         return true;
     }
 
@@ -282,8 +341,8 @@ public class CourtTargetManager : MonoBehaviour
 
         for (int square = 0; square < SquareCount; square++)
         {
-            int xHalf = square == 0 || square == 3 ? 0 : 1;
-            int zHalf = square == 0 || square == 1 ? 0 : 1;
+            int xHalf = square == 0 || square == 2 ? 1 : 0;
+            int zHalf = square >= 2 ? 1 : 0;
             float squareMinX = Mathf.Lerp(minX, maxX, xHalf * 0.5f);
             float squareMaxX = Mathf.Lerp(minX, maxX, (xHalf + 1) * 0.5f);
             float squareMinZ = Mathf.Lerp(minZ, maxZ, zHalf * 0.5f);
@@ -364,10 +423,10 @@ public class CourtTargetManager : MonoBehaviour
     public Vector3 GetSquareCenter(int square)
     {
         RecalculateTargetsIfNeeded();
-        float x = square == 0 || square == 3 ? courtBounds.center.x - courtBounds.size.x * 0.25f
-            : courtBounds.center.x + courtBounds.size.x * 0.25f;
-        float z = square == 0 || square == 1 ? courtBounds.center.z - courtBounds.size.z * 0.25f
-            : courtBounds.center.z + courtBounds.size.z * 0.25f;
+        float x = square == 0 || square == 2 ? courtBounds.center.x + courtBounds.size.x * 0.25f
+            : courtBounds.center.x - courtBounds.size.x * 0.25f;
+        float z = square >= 2 ? courtBounds.center.z + courtBounds.size.z * 0.25f
+            : courtBounds.center.z - courtBounds.size.z * 0.25f;
         return new Vector3(x, courtBounds.center.y + targetHeightAboveCourt, z);
     }
 
@@ -411,8 +470,8 @@ public class CourtTargetManager : MonoBehaviour
 
         for (int square = 0; square < SquareCount; square++)
         {
-            int xHalf = square == 0 || square == 3 ? 0 : 1;
-            int zHalf = square == 0 || square == 1 ? 0 : 1;
+            int xHalf = square == 0 || square == 2 ? 1 : 0;
+            int zHalf = square >= 2 ? 1 : 0;
             float sqMinX = Mathf.Lerp(minX, maxX, xHalf * 0.5f);
             float sqMaxX = Mathf.Lerp(minX, maxX, (xHalf + 1) * 0.5f);
             float sqMinZ = Mathf.Lerp(minZ, maxZ, zHalf * 0.5f);

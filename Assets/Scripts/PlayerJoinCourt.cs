@@ -306,6 +306,9 @@ public sealed class PlayerJoinCourt : MonoBehaviour
             return;
         }
 
+        if (FoursquareGameManager.Instance != null && FoursquareGameManager.Instance.IsSoloPractice)
+            return;
+
         FourSquareFusionPlayer[] players =
             FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
         foreach (FourSquareFusionPlayer player in players)

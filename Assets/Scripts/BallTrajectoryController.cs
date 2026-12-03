@@ -295,7 +295,7 @@ public class BallTrajectoryController : MonoBehaviour
 
         CourtTargetManager.TargetSelection selection = default;
         bool targetFound = courtTargetManager != null && courtTargetManager.TryGetTarget(
-            currentSquare, transform.position, strikeDirection, strikeSpeed, out selection);
+            currentSquare, transform.position, strikeDirection, strikeSpeed, out selection, guideReturn: true);
 
         if (targetFound)
         {
@@ -306,11 +306,8 @@ public class BallTrajectoryController : MonoBehaviour
         }
         else
         {
-            // Wildly mistimed, overpowered smash, too weak, or bad aim: physics takes over, ball flies off, marked out of bounds
-            LaunchOutOfBounds(handVel);
-            lastHitTimes[hand] = Time.time;
-            string reason = !string.IsNullOrEmpty(selection.failureReason) ? selection.failureReason : "Strike was off target.";
-            Debug.LogWarning($"[BallTrajectoryController] Strike marked Out of Bounds: {reason}. Ball flying off with physics.", this);
+            string reason = !string.IsNullOrEmpty(selection.failureReason) ? selection.failureReason : "Court target manager is missing.";
+            Debug.LogError($"[BallTrajectoryController] Cannot guide return shot: {reason}", this);
         }
     }
 
@@ -538,41 +535,14 @@ public class BallTrajectoryController : MonoBehaviour
         }
 
         Vector3 origin = originOverride ?? transform.position;
-        Vector3 horizontalDelta = Vector3.ProjectOnPlane(target - origin, Vector3.up);
-        float horizontalDistance = horizontalDelta.magnitude;
-        float gravityMagnitude = Mathf.Abs(Physics.gravity.y);
-
-        if (gravityMagnitude < 0.0001f || horizontalDistance < 0.0001f)
-        {
-            Debug.LogError("Cannot calculate a ballistic arc with zero gravity or horizontal distance.", this);
-            return;
-        }
-
         float minSpeed = courtTargetManager != null ? courtTargetManager.MinimumSwingSpeed : 0.8f;
         float maxSpeed = courtTargetManager != null ? courtTargetManager.MaximumSwingSpeed : 7.5f;
-        float normSpeed = Mathf.InverseLerp(minSpeed, maxSpeed, strikeSpeed);
-
-        // Apex height scales with speed: soft hits arc low (0.85m), hard hits arc with energy (1.45m)
-        float effectiveApex = Mathf.Lerp(0.85f, 1.45f, normSpeed);
-        float apexY = Mathf.Max(origin.y, target.y) + effectiveApex;
-
-        // Kinematic rise and fall phases
-        float riseDist = Mathf.Max(0.05f, apexY - origin.y);
-        float velocityY = Mathf.Sqrt(2f * gravityMagnitude * riseDist);
-        float timeRise = velocityY / gravityMagnitude;
-
-        float fallDist = Mathf.Max(0.05f, apexY - target.y);
-        float timeFall = Mathf.Sqrt(2f * fallDist / gravityMagnitude);
-
-        // Hard hits fly quicker (0.72x time) with punch; soft hits float gently (1.05x time)
-        float kinematicTime = timeRise + timeFall;
-        float speedFlightFactor = Mathf.Lerp(1.15f, 0.90f, normSpeed);
-        float totalFlightTime = Mathf.Clamp(kinematicTime * speedFlightFactor, minimumFlightTime, maximumFlightTime);
-
-        // Calculate horizontal and vertical velocity to hit target accurately in totalFlightTime
-        Vector3 velocityXZ = horizontalDelta / totalFlightTime;
-        float launchVy = (target.y - origin.y + 0.5f * gravityMagnitude * totalFlightTime * totalFlightTime) / totalFlightTime;
-        Vector3 launchVelocity = velocityXZ + Vector3.up * launchVy;
+        if (!CourtTargetManager.TryCalculateLaunchVelocity(origin, target, strikeSpeed, minSpeed, maxSpeed,
+                minimumFlightTime, maximumFlightTime, out Vector3 launchVelocity))
+        {
+            Debug.LogError("Cannot calculate a ballistic arc; check gravity, target and flight settings.", this);
+            return;
+        }
 
         ballRigidbody.isKinematic = false;
         ballRigidbody.constraints = RigidbodyConstraints.None;
@@ -580,7 +550,7 @@ public class BallTrajectoryController : MonoBehaviour
         ballRigidbody.linearVelocity = launchVelocity;
         ballRigidbody.angularVelocity = Vector3.zero;
 
-        Debug.Log($"[BallTrajectoryController] Launch: origin {origin}, target {target}, speed {strikeSpeed:0.#} m/s, apex {apexY:0.##}m, time {totalFlightTime:0.##}s, vel {launchVelocity}.", this);
+        Debug.Log($"[BallTrajectoryController] Launch: origin {origin}, target {target}, speed {strikeSpeed:0.#} m/s, vel {launchVelocity}.", this);
     }
 
     private void OnValidate()

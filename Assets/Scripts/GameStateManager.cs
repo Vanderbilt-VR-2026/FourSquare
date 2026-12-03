@@ -418,15 +418,14 @@ public class GameStateManager : MonoBehaviour
             return false;
         }
 
-        FourSquareFusionPlayer[] connectedPlayers =
-            UnityEngine.Object.FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
         for (int roleValue = (int)SquareRole.King; roleValue >= (int)SquareRole.Peasant; roleValue--)
         {
             SquareRole availableRole = (SquareRole)roleValue;
             bool occupied = reservedRoles != null && reservedRoles.Contains(availableRole);
-            foreach (FourSquareFusionPlayer player in connectedPlayers)
+            foreach (FourSquarePlayer player in playerList)
             {
-                if (player != null && player != joiningPlayer && player.PlayerRole == availableRole)
+                if (player != null && player.playerId != joiningPlayer.PlayerId &&
+                    player.currentRole == availableRole)
                 {
                     occupied = true;
                     break;
@@ -642,7 +641,7 @@ public class GameStateManager : MonoBehaviour
 
     /// <summary>
     /// Call when a player makes a fault or gets eliminated.
-    /// The eliminated player drops down to Peasant, and lower-ranked players move up.
+    /// The eliminated player moves to the lowest occupied rank, and lower-ranked players move up.
     /// </summary>
     public bool EliminatePlayer(SquareRole eliminatedRole)
     {
@@ -684,9 +683,7 @@ public class GameStateManager : MonoBehaviour
             return true;
         }
 
-        // A Peasant is already last in the queue; otherwise promote everyone below the fault.
-        if (eliminatedRole != SquareRole.Peasant)
-            RotateRoles(faultPlayer, rankingSnapshot);
+        RotateRoles(faultPlayer, rankingSnapshot);
         return true;
     }
 
@@ -711,13 +708,16 @@ public class GameStateManager : MonoBehaviour
         }
 
         SquareRole oldFaultRole = faultPlayer.currentRole;
-        faultPlayer.currentRole = SquareRole.Peasant;
-        Debug.LogWarning(
-            $"[RoleTrace] Moving playerId='{faultPlayer.playerId}' from {oldFaultRole} " +
-            $"to {faultPlayer.currentRole} at the back of the ranking queue.",
-            this);
-        SetNetworkPlayerRole(faultPlayer, faultPlayer.currentRole);
-        OnPlayerRoleChanged?.Invoke(faultPlayer, oldFaultRole, faultPlayer.currentRole);
+        faultPlayer.currentRole = (SquareRole)nextRole;
+        if (oldFaultRole != faultPlayer.currentRole)
+        {
+            Debug.LogWarning(
+                $"[RoleTrace] Moving playerId='{faultPlayer.playerId}' from {oldFaultRole} " +
+                $"to {faultPlayer.currentRole} at the back of the ranking queue.",
+                this);
+            SetNetworkPlayerRole(faultPlayer, faultPlayer.currentRole);
+            OnPlayerRoleChanged?.Invoke(faultPlayer, oldFaultRole, faultPlayer.currentRole);
+        }
 
         InitializeDictionary();
     }

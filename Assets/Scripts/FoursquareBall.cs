@@ -13,7 +13,7 @@ public sealed class FoursquareBall : MonoBehaviour
     [SerializeField] private Renderer[] ballRenderers;
     [SerializeField] private Color defaultColor = Color.white;
 
-    public event Action<SquareRole> OnGroundBounce;
+    public event Action<Vector3> OnGroundBounce;
     public event Action<SquareRole> OnPlayerHit;
     public event Action<SquareRole> OnRuleViolation;
     public event Action<int> OnBallEnteredSquare;
@@ -23,10 +23,13 @@ public sealed class FoursquareBall : MonoBehaviour
     private MaterialPropertyBlock propertyBlock;
     private int currentSquareIndex = -1;
     private int lastObservedSquareIndex = -1;
+    private float lastBounceFixedTime = float.NegativeInfinity;
+    private Rigidbody body;
 
     private void Awake()
     {
         ResolveReferences();
+        body = GetComponent<Rigidbody>();
         if (ballRenderers == null || ballRenderers.Length == 0)
             ballRenderers = GetComponentsInChildren<Renderer>(true);
         propertyBlock = new MaterialPropertyBlock();
@@ -97,15 +100,18 @@ public sealed class FoursquareBall : MonoBehaviour
         if (!HasGameplayAuthority())
             return;
 
-        CourtSquare square = collision.collider.GetComponentInParent<CourtSquare>();
-        if (square == null)
+        if (court == null || Mathf.Approximately(lastBounceFixedTime, Time.fixedTime))
             return;
 
+        Vector3 point = default;
         bool landedOnFloor = false;
         for (int i = 0; i < collision.contactCount; i++)
         {
-            if (collision.GetContact(i).normal.y > 0.5f)
+            ContactPoint contact = collision.GetContact(i);
+            if (contact.normal.y > 0.5f &&
+                Mathf.Abs(contact.point.y - court.FloorHeight) <= 0.5f)
             {
+                point = contact.point;
                 landedOnFloor = true;
                 break;
             }
@@ -114,22 +120,22 @@ public sealed class FoursquareBall : MonoBehaviour
         if (!landedOnFloor)
             return;
 
-        int squareIndex = square.squareID - 1;
-        SquareRole role = FoursquareCourt.GetRoleForSquare(squareIndex);
-        if (role == SquareRole.Spectator)
+        lastBounceFixedTime = Time.fixedTime;
+        if (court.TryClassifyLanding(point, out int squareIndex, out _))
         {
-            Debug.LogError($"CourtSquare '{square.name}' has invalid square ID {square.squareID}.", square);
-            return;
+            SetSquareColor(squareIndex);
         }
+        OnGroundBounce?.Invoke(point);
+    }
 
-        Debug.Log($"[FourSquare] Ball bounced in {role} square ({square.name}).", this);
-        if (lastObservedSquareIndex != squareIndex)
-        {
-            lastObservedSquareIndex = squareIndex;
-            OnBallEnteredSquare?.Invoke(squareIndex);
-        }
-        SetSquareColor(squareIndex);
-        OnGroundBounce?.Invoke(role);
+    private void OnCollisionStay(Collision collision)
+    {
+        if (!HasGameplayAuthority() || body == null || body.isKinematic ||
+            body.linearVelocity.sqrMagnitude > 0.04f ||
+            Time.fixedTime - lastBounceFixedTime < 0.3f)
+            return;
+
+        OnCollisionEnter(collision);
     }
 
     private void SetSquareColor(int squareIndex)
