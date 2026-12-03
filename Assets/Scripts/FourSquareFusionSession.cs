@@ -30,6 +30,7 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
     private bool isStarting;
     private bool ownsRunner;
     private NetworkRunner playerSpawnedRunner;
+    private NetworkRunner playerSpawnInProgressRunner;
 
     public static FourSquareFusionSession Instance { get; private set; }
     public static bool IsConfigured { get; private set; }
@@ -219,9 +220,10 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
         ownsRunner = false;
     }
 
-    private void SpawnLocalPlayer()
+    private async void SpawnLocalPlayer()
     {
-        if (runner == null || !runner.IsRunning || playerSpawnedRunner == runner)
+        if (runner == null || !runner.IsRunning ||
+            playerSpawnedRunner == runner || playerSpawnInProgressRunner == runner)
             return;
 
         if (playerPrefab == null)
@@ -230,25 +232,42 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
             return;
         }
 
+        NetworkRunner spawningRunner = runner;
+        playerSpawnInProgressRunner = spawningRunner;
         GetLocalPlayerSpawn(out Vector3 playerPosition, out Quaternion playerRotation);
-        NetworkObject spawnedPlayer =
-            runner.Spawn(playerPrefab, playerPosition, playerRotation, runner.LocalPlayer);
-        if (spawnedPlayer == null)
+        try
         {
-            Debug.LogError(
-                $"Fusion session '{runner.SessionInfo.Name}' did not return a player object from Spawn. " +
-                "Check that the VR Player prefab is in Fusion's Network Project Config prefab table.",
-                this);
-            return;
+            NetworkObject spawnedPlayer = await spawningRunner.SpawnAsync(
+                playerPrefab, playerPosition, playerRotation, spawningRunner.LocalPlayer);
+            if (this == null || spawningRunner == null || spawningRunner != runner || !spawningRunner.IsRunning)
+                return;
+
+            if (spawnedPlayer == null)
+            {
+                Debug.LogError(
+                    $"Fusion session '{spawningRunner.SessionInfo.Name}' did not return a player object from " +
+                    "SpawnAsync. Check that the VR Player prefab is in Fusion's Network Project Config prefab table.",
+                    this);
+                return;
+            }
+
+            playerSpawnedRunner = spawningRunner;
+            Debug.Log(
+                $"Spawned local VR Player for {spawningRunner.LocalPlayer} at {playerPosition}. " +
+                $"XR camera active: {spawnedPlayer.GetComponent<FourSquareFusionPlayer>()?.IsLocalCameraReady}.",
+                spawnedPlayer);
+
+            EnsureNetworkBallSpawned();
         }
-
-        playerSpawnedRunner = runner;
-        Debug.Log(
-            $"Spawned local VR Player for {runner.LocalPlayer} at {playerPosition}. " +
-            $"XR camera active: {spawnedPlayer.GetComponent<FourSquareFusionPlayer>()?.IsLocalCameraReady}.",
-            spawnedPlayer);
-
-        EnsureNetworkBallSpawned();
+        catch (Exception exception)
+        {
+            Debug.LogException(exception, this);
+        }
+        finally
+        {
+            if (this != null && playerSpawnInProgressRunner == spawningRunner)
+                playerSpawnInProgressRunner = null;
+        }
     }
 
     private void EnsureNetworkBallSpawned()
@@ -387,8 +406,7 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
         if (callbackRunner != runner) return;
 
         GameStateManager.Instance?.UnregisterNetworkPlayer(player);
-        PlayerJoinCourt.OnNetworkPlayerLeft(player);
-        PlayerJoinCourt.RefreshJoinZoneAuras();
+        FoursquareGameManager.Instance?.RemoveQueuedPlayer(player);
     }
 
     public void OnShutdown(NetworkRunner callbackRunner, ShutdownReason shutdownReason)
@@ -403,8 +421,6 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
     public void OnSessionShutdown()
     {
         GameStateManager.Instance?.ClearNetworkPlayers();
-        PlayerJoinCourt.OnNetworkSessionShutdown();
-        PlayerJoinCourt.RefreshJoinZoneAuras();
     }
 
     public void OnObjectExitAOI(NetworkRunner callbackRunner, NetworkObject obj, PlayerRef player) { }
@@ -416,8 +432,10 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
     }
     public void OnInput(NetworkRunner callbackRunner, NetworkInput input) { }
     public void OnInputMissing(NetworkRunner callbackRunner, PlayerRef player, NetworkInput input) { }
-    public void OnConnectedToServer(NetworkRunner callbackRunner) { }
-    public void OnDisconnectedFromServer(NetworkRunner callbackRunner, NetDisconnectReason reason) { }
+    void INetworkRunnerCallbacks.OnConnectedToServer(NetworkRunner callbackRunner) { }
+    void INetworkRunnerCallbacks.OnDisconnectedFromServer(
+        NetworkRunner callbackRunner,
+        NetDisconnectReason reason) { }
     public void OnConnectRequest(NetworkRunner callbackRunner, NetworkRunnerCallbackArgs.ConnectRequest request, byte[] token) { }
     public void OnConnectFailed(NetworkRunner callbackRunner, NetAddress remoteAddress, NetConnectFailedReason reason) { }
     public void OnSessionListUpdated(NetworkRunner callbackRunner, List<SessionInfo> sessionList) { }

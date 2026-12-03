@@ -14,9 +14,14 @@ public class StartScreenUI : MonoBehaviour
     [SerializeField] private Button joinRoomBackButton;
     [SerializeField] private Button joinRoomConfirmButton;
 
+    [Header("Tutorial Buttons")]
+    [SerializeField] private Button howToPlayButton;
+    [SerializeField] private Button howToPlayBackButton;
+
     [Header("Panels")]
     [SerializeField] private GameObject startScreenPanel;
     [SerializeField] private GameObject joinRoomPanel;
+    [SerializeField] private GameObject howToPlayPanel;
 
     [Header("VR Menu Placement")]
     [SerializeField] private Transform playerCamera;
@@ -32,11 +37,13 @@ public class StartScreenUI : MonoBehaviour
 
     [Header("Connection Feedback")]
     [SerializeField] private TMP_Text connectionStatusText;
+    [SerializeField] private TMP_Text joinConnectionStatusText;
 
     [Header("Multiplayer")]
     [SerializeField] private MultiplayerRoomManager multiplayerRoomManager;
 
     private bool isConnecting = false;
+    private bool creatingRoom;
     private Coroutine roomCodeFocusCoroutine;
     private TMP_Text createRoomButtonText;
     private TMP_Text joinRoomConfirmButtonText;
@@ -162,6 +169,9 @@ public class StartScreenUI : MonoBehaviour
 
     private void OnEnable()
     {
+        if (roomCodeInputField != null)
+            roomCodeInputField.onValueChanged.AddListener(OnRoomCodeChanged);
+
         if (createRoomButton != null)
             createRoomButton.onClick.AddListener(OnCreateRoomClicked);
 
@@ -176,10 +186,19 @@ public class StartScreenUI : MonoBehaviour
 
         if (joinRoomConfirmButton != null)
             joinRoomConfirmButton.onClick.AddListener(OnJoinRoomConfirmed);
+
+        if (howToPlayButton != null)
+            howToPlayButton.onClick.AddListener(OnHowToPlayClicked);
+
+        if (howToPlayBackButton != null)
+            howToPlayBackButton.onClick.AddListener(OnHowToPlayBackClicked);
     }
 
     private void OnDisable()
     {
+        if (roomCodeInputField != null)
+            roomCodeInputField.onValueChanged.RemoveListener(OnRoomCodeChanged);
+
         if (createRoomButton != null)
             createRoomButton.onClick.RemoveListener(OnCreateRoomClicked);
 
@@ -194,6 +213,24 @@ public class StartScreenUI : MonoBehaviour
 
         if (joinRoomConfirmButton != null)
             joinRoomConfirmButton.onClick.RemoveListener(OnJoinRoomConfirmed);
+
+        if (howToPlayButton != null)
+            howToPlayButton.onClick.RemoveListener(OnHowToPlayClicked);
+
+        if (howToPlayBackButton != null)
+            howToPlayBackButton.onClick.RemoveListener(OnHowToPlayBackClicked);
+    }
+
+    private void OnRoomCodeChanged(string value)
+    {
+        string upper = value.ToUpperInvariant();
+        if (upper != value)
+        {
+            int caret = roomCodeInputField.caretPosition;
+            roomCodeInputField.SetTextWithoutNotify(upper);
+            roomCodeInputField.caretPosition = Mathf.Min(caret, upper.Length);
+        }
+        SetConnectionStatus(string.Empty);
     }
 
     private void Update()
@@ -209,11 +246,11 @@ public class StartScreenUI : MonoBehaviour
         loadingDotCount = (loadingDotCount + 1) % 4;
         string dots = new string('.', loadingDotCount);
 
-        if (createRoomButton != null && !createRoomButton.interactable)
-            SetButtonLabel(createRoomButtonText, createRoomButtonLabel + dots);
+        if (creatingRoom)
+            SetButtonLabel(createRoomButtonText, "CREATING ROOM" + dots);
 
-        if (joinRoomConfirmButton != null && !joinRoomConfirmButton.interactable)
-            SetButtonLabel(joinRoomConfirmButtonText, joinRoomConfirmButtonLabel + dots);
+        if (!creatingRoom)
+            SetButtonLabel(joinRoomConfirmButtonText, "JOINING" + dots);
     }
 
     private void CacheButtonLabels()
@@ -244,19 +281,30 @@ public class StartScreenUI : MonoBehaviour
 
     private void SetConnectionStatus(string message)
     {
+        bool joining = joinRoomPanel != null && joinRoomPanel.activeInHierarchy;
+        TMP_Text target = joining && joinConnectionStatusText != null
+            ? joinConnectionStatusText : connectionStatusText;
         if (connectionStatusText != null)
         {
-            connectionStatusText.text = message;
-            connectionStatusText.gameObject.SetActive(!string.IsNullOrEmpty(message));
+            connectionStatusText.text = connectionStatusText == target ? message : string.Empty;
+            connectionStatusText.gameObject.SetActive(connectionStatusText == target && !string.IsNullOrEmpty(message));
+        }
+        if (joinConnectionStatusText != null && joinConnectionStatusText != connectionStatusText)
+        {
+            joinConnectionStatusText.text = joinConnectionStatusText == target ? message : string.Empty;
+            joinConnectionStatusText.gameObject.SetActive(joinConnectionStatusText == target && !string.IsNullOrEmpty(message));
         }
     }
 
-    private void BeginConnectionFeedback(string message)
+    private void BeginConnectionFeedback(bool creating)
     {
         isConnecting = true;
         loadingAnimationTimer = 0f;
         loadingDotCount = 0;
-        SetConnectionStatus(message);
+        creatingRoom = creating;
+        SetConnectionStatus(string.Empty);
+        SetButtonLabel(creating ? createRoomButtonText : joinRoomConfirmButtonText,
+            creating ? "CREATING ROOM..." : "JOINING..");
     }
 
     private void EndConnectionFeedback()
@@ -264,7 +312,13 @@ public class StartScreenUI : MonoBehaviour
         isConnecting = false;
         SetButtonLabel(createRoomButtonText, createRoomButtonLabel);
         SetButtonLabel(joinRoomConfirmButtonText, joinRoomConfirmButtonLabel);
-        SetConnectionStatus(string.Empty);
+    }
+
+    private MultiplayerRoomManager GetMultiplayerRoomManager()
+    {
+        return MultiplayerRoomManager.Instance != null
+            ? MultiplayerRoomManager.Instance
+            : multiplayerRoomManager;
     }
 
     private void SetAllPanelsInactive()
@@ -274,10 +328,14 @@ public class StartScreenUI : MonoBehaviour
 
         if (joinRoomPanel != null)
             joinRoomPanel.SetActive(false);
+
+        if (howToPlayPanel != null)
+            howToPlayPanel.SetActive(false);
     }
 
     private void ShowStartScreen()
     {
+        SetConnectionStatus(string.Empty);
         SetAllPanelsInactive();
 
         if (startScreenPanel != null)
@@ -286,6 +344,7 @@ public class StartScreenUI : MonoBehaviour
 
     private void ShowJoinRoomPanel()
     {
+        SetConnectionStatus(string.Empty);
         SetAllPanelsInactive();
 
         if (joinRoomPanel != null)
@@ -350,8 +409,9 @@ public class StartScreenUI : MonoBehaviour
         if (isConnecting)
             return;
 
+        MultiplayerRoomManager roomManager = GetMultiplayerRoomManager();
         if (roomCodeManager == null ||
-            multiplayerRoomManager == null)
+            roomManager == null)
         {
             Debug.LogError(
                 "RoomCodeManager or MultiplayerRoomManager is missing."
@@ -359,10 +419,10 @@ public class StartScreenUI : MonoBehaviour
             return;
         }
 
-        if (multiplayerRoomManager.IsConnected)
+        if (roomManager.IsConnected)
             return;
 
-        BeginConnectionFeedback("Creating room...");
+        BeginConnectionFeedback(true);
 
         if (createRoomButton != null)
             createRoomButton.interactable = false;
@@ -374,7 +434,7 @@ public class StartScreenUI : MonoBehaviour
                 roomCodeManager.CreateUniqueRoomCode();
 
             bool success =
-                await multiplayerRoomManager.CreateRoom(code);
+                await roomManager.CreateRoom(code);
 
             if (success)
             {
@@ -382,6 +442,7 @@ public class StartScreenUI : MonoBehaviour
             }
             else
             {
+                SetConnectionStatus("Could not create room. Please try again.");
                 Debug.LogError(
                     "Unable to create Photon room. " +
                     "Check the Console for details."
@@ -390,6 +451,7 @@ public class StartScreenUI : MonoBehaviour
         }
         catch (Exception exception)
         {
+            SetConnectionStatus("Could not create room. Please try again.");
             Debug.LogError(
                 "Create Room error: " + exception.Message
             );
@@ -408,8 +470,8 @@ public class StartScreenUI : MonoBehaviour
         if (isConnecting)
             return;
 
-        if (multiplayerRoomManager != null &&
-            multiplayerRoomManager.IsConnected)
+        MultiplayerRoomManager roomManager = GetMultiplayerRoomManager();
+        if (roomManager != null && roomManager.IsConnected)
             return;
 
         ShowJoinRoomPanel();
@@ -444,7 +506,8 @@ public class StartScreenUI : MonoBehaviour
         if (isConnecting)
             return;
 
-        if (multiplayerRoomManager == null ||
+        MultiplayerRoomManager roomManager = GetMultiplayerRoomManager();
+        if (roomManager == null ||
             roomCodeInputField == null)
         {
             Debug.LogError(
@@ -479,7 +542,7 @@ public class StartScreenUI : MonoBehaviour
             }
         }
 
-        BeginConnectionFeedback("Joining room...");
+        BeginConnectionFeedback(false);
 
         if (joinRoomConfirmButton != null)
             joinRoomConfirmButton.interactable = false;
@@ -487,7 +550,7 @@ public class StartScreenUI : MonoBehaviour
         try
         {
             bool success =
-                await multiplayerRoomManager.JoinRoom(code);
+                await roomManager.JoinRoom(code);
 
             if (success)
             {
@@ -497,6 +560,7 @@ public class StartScreenUI : MonoBehaviour
             }
             else
             {
+                SetConnectionStatus("Could not join room. Check the room code.");
                 Debug.LogWarning(
                     "Could not join room. " +
                     "Check the room code or availability."
@@ -505,6 +569,7 @@ public class StartScreenUI : MonoBehaviour
         }
         catch (Exception exception)
         {
+            SetConnectionStatus("Could not join room. Please try again.");
             Debug.LogError(
                 "Join Room error: " + exception.Message
             );
@@ -516,6 +581,29 @@ public class StartScreenUI : MonoBehaviour
             if (joinRoomConfirmButton != null)
                 joinRoomConfirmButton.interactable = true;
         }
+    }
+
+    private void OnHowToPlayClicked()
+    {
+        if (isConnecting)
+            return;
+
+        SetAllPanelsInactive();
+        if (howToPlayPanel != null)
+            howToPlayPanel.SetActive(true);
+        else
+        {
+            Debug.LogWarning("HowToPlayPanel is not assigned in StartScreenUI.", this);
+            ShowStartScreen();
+        }
+    }
+
+    private void OnHowToPlayBackClicked()
+    {
+        if (isConnecting)
+            return;
+
+        ShowStartScreen();
     }
 
     private void OnBackClicked()

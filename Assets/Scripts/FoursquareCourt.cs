@@ -13,10 +13,8 @@ public sealed class FoursquareCourt : MonoBehaviour
     [SerializeField] private BoxCollider courtBounds;
     [Tooltip("Ordered Square 1 through Square 4. Square 4 is the King's square.")]
     [SerializeField] private Transform[] squareSpawnPoints = new Transform[SquareCount];
-    [SerializeField] private Transform kingServePoint;
-    [SerializeField, Min(0f)] private float kingServeForwardOffset = 0.75f;
-    [SerializeField] private float kingServeHeadHeightOffset = -0.2f;
-    [SerializeField, Min(0.1f)] private float kingServeFallbackHeightOffset = 1.1f;
+    [SerializeField, Min(0f)] private float kingServeForwardOffset = 0.35f;
+    [SerializeField, Min(0.1f)] private float kingServeHeightOffset = 1.15f;
     [SerializeField, Min(0f)] private float kingServeBoundaryInset = 0.35f;
 
     [Header("Square Ball Colors")]
@@ -122,62 +120,41 @@ public sealed class FoursquareCourt : MonoBehaviour
     public bool TryGetKingServePose(out Vector3 position, out Quaternion rotation)
     {
         Transform kingSpawnPoint = GetSpawnPoint(SquareRole.King);
-        Transform servePoint = kingServePoint != null ? kingServePoint : kingSpawnPoint;
-        FourSquareFusionPlayer kingPlayer = null;
-        FourSquareFusionPlayer[] players =
-            FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
-        foreach (FourSquareFusionPlayer player in players)
+        if (kingSpawnPoint == null)
         {
-            if (player != null && player.PlayerRole == SquareRole.King)
-            {
-                kingPlayer = player;
-                break;
-            }
-        }
-
-        if (servePoint == null && kingPlayer == null)
-        {
-            Debug.LogError("FoursquareCourt has no King serve point, Square 4 spawn point, or King player.", this);
+            Debug.LogError("FoursquareCourt requires the King square spawn point to anchor serves.", this);
             position = default;
             rotation = Quaternion.identity;
             return false;
         }
 
-        Transform head = kingPlayer != null ? kingPlayer.HeadTransform : null;
-        Transform forwardSource = head != null
-            ? head
-            : kingPlayer != null ? kingPlayer.transform : servePoint;
-        Vector3 forward = Vector3.ProjectOnPlane(forwardSource.forward, Vector3.up);
-        if (forward.sqrMagnitude < 0.0001f)
-            forward = Vector3.forward;
-        else
-            forward.Normalize();
+        Vector3 courtCenter = courtBounds != null
+            ? courtBounds.bounds.center
+            : transform.position;
+        Vector3 kingSquareCenter = kingSpawnPoint.position;
+        Vector3 toCourtCenter = courtCenter - kingSquareCenter;
+        toCourtCenter.y = 0f;
+        if (toCourtCenter.sqrMagnitude < 0.0001f)
+        {
+            toCourtCenter = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
+            if (toCourtCenter.sqrMagnitude < 0.0001f)
+                toCourtCenter = Vector3.forward;
+        }
+        toCourtCenter.Normalize();
 
-        rotation = Quaternion.LookRotation(forward, Vector3.up);
-        if (head != null)
-        {
-            position = head.position + forward * kingServeForwardOffset;
-            position.y = head.position.y + kingServeHeadHeightOffset;
-        }
-        else if (kingPlayer != null)
-        {
-            position = kingPlayer.transform.position + forward * kingServeForwardOffset;
-            position.y = (kingSpawnPoint != null ? kingSpawnPoint.position.y : kingPlayer.transform.position.y)
-                + kingServeFallbackHeightOffset;
-        }
-        else if (kingServePoint != null)
-        {
-            position = kingServePoint.position;
-            rotation = kingServePoint.rotation;
-        }
-        else
-        {
-            position = servePoint.position + forward * kingServeForwardOffset;
-            position.y += kingServeFallbackHeightOffset;
-        }
+        position = kingSquareCenter
+            + toCourtCenter * kingServeForwardOffset
+            + Vector3.up * kingServeHeightOffset;
+        rotation = Quaternion.LookRotation(toCourtCenter, Vector3.up);
 
         ClampServePositionToKingSquare(ref position);
         return true;
+    }
+
+    public float GetKingSquareFloorHeight()
+    {
+        Transform kingSpawnPoint = GetSpawnPoint(SquareRole.King);
+        return kingSpawnPoint != null ? kingSpawnPoint.position.y : transform.position.y;
     }
 
     private void ClampServePositionToKingSquare(ref Vector3 position)
