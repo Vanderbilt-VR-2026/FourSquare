@@ -54581,6 +54581,7 @@ MonoBehaviour:
   maximumSwingSpeed: 7.5
   showVisualGridInGame: 0
   showTargetIndicator: 1
+  showStrikeFeedback: 0
 --- !u!114 &632038655
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -138089,6 +138090,7 @@ MonoBehaviour:
   court: {fileID: 0}
   ballRenderers: []
   defaultColor: {r: 1, g: 1, b: 1, a: 1}
+  rollingGraceSeconds: 0.45
 --- !u!114 &1443982760
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -179717,7 +179719,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!114 &1919922440
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -179731,6 +179733,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SoloPracticeCourt
   courtSize: 7.5
+  playerSquare: 3
   insideLineTolerance: 0.04
   perimeterTolerance: 0.05
   moveLocalPlayerToPracticeOnStart: 0
@@ -200535,4 +200538,3 @@ SceneRoots:
   - {fileID: 1714413698}
   - {fileID: 1919922441}
   - {fileID: 685690002}
-
