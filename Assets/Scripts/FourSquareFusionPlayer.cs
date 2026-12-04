@@ -73,11 +73,24 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     [Networked] public bool NetworkHasXRTracking { get; set; }
     [Networked] public int NetworkRole { get; set; }
     [Networked] public int NetworkPlayerNumber { get; set; }
+    [Networked] public float NetworkMoveSpeed { get; set; }
 
     public bool IsLocallyOwned => HasLocalAuthority;
     public bool HasPlayerAuthority => PlayerAuthority != PlayerRef.None;
     public bool HasPlayerInputAuthority =>
         Object != null && Object.IsValid && Object.InputAuthority != PlayerRef.None;
+    public string GetTrackingAuthorityDiagnostics()
+    {
+        if (Object == null || !Object.IsValid)
+        {
+            return $"fusionPlayerInstanceId={GetInstanceID()} networkObjectValid=false";
+        }
+
+        return $"fusionPlayerInstanceId={GetInstanceID()} networkObjectId={Object.Id} " +
+            $"inputAuthority={Object.InputAuthority} stateAuthority={Object.StateAuthority} " +
+            $"hasInputAuthority={Object.HasInputAuthority} hasStateAuthority={Object.HasStateAuthority} " +
+            $"isLocallyOwned={HasLocalAuthority}";
+    }
     public bool IsLocalCameraReady =>
         Object != null
         && Object.IsValid
@@ -131,6 +144,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
                 : Object.InputAuthority;
     private Vector3 lastRootPosition;
     private bool hasSpeedParameter;
+    private AvatarLegScript avatarLegScript;
     private RigBuilder rigBuilder;
     private float nextIkDiagnosticTime;
     private Transform leftHandBone;
@@ -167,6 +181,8 @@ public class FourSquareFusionPlayer : NetworkBehaviour
                 SetupFloatingHandsMesh();
             }
         }
+
+        avatarLegScript = GetComponent<AvatarLegScript>();
 
         if (leftHand == null) Debug.LogError("FourSquareFusionPlayer could not find the XR Left Hand transform.", this);
         if (rightHand == null) Debug.LogError("FourSquareFusionPlayer could not find the XR Right Hand transform.", this);
@@ -1005,6 +1021,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         NetworkHasXRTracking = HasXRTracking();
         NetworkRootPosition = transform.position;
         NetworkRootRotation = transform.rotation;
+        NetworkMoveSpeed = avatarLegScript != null ? avatarLegScript.CurrentNormalizedSpeed : 0f;
         if (head != null)
         {
             WriteLocalPose(head, out Vector3 position, out Quaternion rotation);
@@ -1170,6 +1187,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
 
     private void UpdateLegLocomotion()
     {
+        if (avatarLegScript != null) return;
         if (mixamoAnimator == null || !hasSpeedParameter)
             return;
 

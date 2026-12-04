@@ -17,6 +17,7 @@ GameObject:
   - component: {fileID: 9188102631058289230}
   - component: {fileID: 979321705808114926}
   - component: {fileID: 683000000000000000}
+  - component: {fileID: 8665800392027293625}
   m_Layer: 0
   m_Name: VR Player
   m_TagString: Player
@@ -218,10 +219,28 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 683a288200a04b7ea9385d8dc7242263, type: 3}
-  m_Name:
-  m_EditorClassIdentifier:
+  m_Name: 
+  m_EditorClassIdentifier: 
   tagPrefab: {fileID: 1000000000000000000, guid: 9b7e0f0d7b4e4a9e9a1f2c3d4e5f6071, type: 3}
   heightAboveHead: 0.35
+--- !u!114 &8665800392027293625
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 992349184629936267}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6ead32790db133a43bb09a050c5b9261, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::AvatarLegScript
+  animator: {fileID: 6338696846942504464}
+  trackedHead: {fileID: 5534698580290380372}
+  walkSpeed: 0.5
+  movementDeadZone: 0.08
+  logDiagnostics: 1
+  diagnosticInterval: 1
 --- !u!1 &1094145138487326133
 GameObject:
   m_ObjectHideFlags: 0
@@ -538,6 +557,30 @@ Transform:
   m_Children: []
   m_Father: {fileID: 7310368480425339279}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &6326954612842337689
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2816569406185831146}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: aeda7bfbf984f2a4da5ab4b8967b115d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.Animation.Rigging::UnityEngine.Animations.Rigging.TwoBoneIKConstraint
+  m_Weight: 1
+  m_Data:
+    m_Root: {fileID: 6185901159662019716}
+    m_Mid: {fileID: 2670168876901551657}
+    m_Tip: {fileID: 2245231681232356425}
+    m_Target: {fileID: 4274216734714271850}
+    m_Hint: {fileID: 0}
+    m_TargetPositionWeight: 1
+    m_TargetRotationWeight: 1
+    m_HintWeight: 1
+    m_MaintainTargetPositionOffset: 0
+    m_MaintainTargetRotationOffset: 0
 --- !u!1 &3266029252040747161
 GameObject:
   m_ObjectHideFlags: 0
@@ -586,38 +629,6 @@ MonoBehaviour:
   m_EditorClassIdentifier: Unity.Animation.Rigging::UnityEngine.Animations.Rigging.Rig
   m_Weight: 1
   m_Effectors: []
---- !u!1 &5553653695474577722
-GameObject:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  serializedVersion: 6
-  m_Component:
-  - component: {fileID: 6699786381531832581}
-  - component: {fileID: 5179644238449288031}
-  m_Layer: 0
-  m_Name: LeftHandTarget
-  m_TagString: Untagged
-  m_Icon: {fileID: 0}
-  m_NavMeshLayer: 0
-  m_StaticEditorFlags: 0
-  m_IsActive: 1
---- !u!4 &6699786381531832581
-Transform:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 5553653695474577722}
-  serializedVersion: 2
-  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 0, y: 0, z: 0}
-  m_LocalScale: {x: 1, y: 1, z: 1}
-  m_ConstrainProportionsScale: 0
-  m_Children: []
-  m_Father: {fileID: 7310368480425339279}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &4914118554134545959
 GameObject:
   m_ObjectHideFlags: 0
@@ -663,7 +674,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 6376dd7fc23b3764483a7349b58502e2, type: 3}
-  m_Name:
+  m_Name: 
   m_EditorClassIdentifier: PhotonVoice.Fusion::Photon.Voice.Fusion.VoiceNetworkObject
 --- !u!114 &284057134475416417
 MonoBehaviour:
@@ -675,14 +686,14 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 91175dcc15224463780e01a8a98b1b60, type: 3}
-  m_Name:
+  m_Name: 
   m_EditorClassIdentifier: PhotonVoice::Photon.Voice.Unity.Recorder
   voiceDetection: 1
   voiceDetectionThreshold: 0.01
   voiceDetectionDelayMs: 500
   interestGroup: 0
   useTargetPlayers: 0
-  targetPlayers:
+  targetPlayers: 
   debugEchoMode: 0
   reliableMode: 0
   encrypt: 0
@@ -815,7 +826,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: dd7fea91fe63f4e1b884ef1e16a975c3, type: 3}
-  m_Name:
+  m_Name: 
   m_EditorClassIdentifier: PhotonVoice::Photon.Voice.Unity.Speaker
   playDelayConfig:
     Low: 200
@@ -823,6 +834,62 @@ MonoBehaviour:
     Max: 1000
     SpeedUpPerc: 5
   restartOnDeviceChange: 1
+--- !u!1 &5553653695474577722
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 6699786381531832581}
+  - component: {fileID: 5179644238449288031}
+  m_Layer: 0
+  m_Name: LeftHandTarget
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &6699786381531832581
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5553653695474577722}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 7310368480425339279}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &5179644238449288031
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 5553653695474577722}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: aeda7bfbf984f2a4da5ab4b8967b115d, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Unity.Animation.Rigging::UnityEngine.Animations.Rigging.TwoBoneIKConstraint
+  m_Weight: 1
+  m_Data:
+    m_Root: {fileID: 6251188022977521849}
+    m_Mid: {fileID: 6938436179088311672}
+    m_Tip: {fileID: 6674724203495140930}
+    m_Target: {fileID: 6699786381531832581}
+    m_Hint: {fileID: 0}
+    m_TargetPositionWeight: 1
+    m_TargetRotationWeight: 1
+    m_HintWeight: 1
+    m_MaintainTargetPositionOffset: 0
+    m_MaintainTargetRotationOffset: 0
 --- !u!1 &5764871667309608948
 GameObject:
   m_ObjectHideFlags: 0
@@ -1286,7 +1353,7 @@ PrefabInstance:
     - target: {fileID: 5866666021909216657, guid: 80cc31f2cc25b8045874e078aecddd46, type: 3}
       propertyPath: m_Controller
       value: 
-      objectReference: {fileID: 9100000, guid: 97ffe5ee5c63bac4b93c9c7f2c549421, type: 2}
+      objectReference: {fileID: 9100000, guid: 1aab4dede2149ba4ba07b088fbe364db, type: 2}
     - target: {fileID: 5866666021909216657, guid: 80cc31f2cc25b8045874e078aecddd46, type: 3}
       propertyPath: m_ApplyRootMotion
       value: 0
@@ -1338,59 +1405,11 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 1852576806548013000, guid: 80cc31f2cc25b8045874e078aecddd46, type: 3}
   m_PrefabInstance: {fileID: 476544399286025089}
   m_PrefabAsset: {fileID: 0}
---- !u!114 &6326954612842337689
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 2816569406185831146}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: aeda7bfbf984f2a4da5ab4b8967b115d, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.Animation.Rigging::UnityEngine.Animations.Rigging.TwoBoneIKConstraint
-  m_Weight: 1
-  m_Data:
-    m_Root: {fileID: 6185901159662019716}
-    m_Mid: {fileID: 2670168876901551657}
-    m_Tip: {fileID: 2245231681232356425}
-    m_Target: {fileID: 4274216734714271850}
-    m_Hint: {fileID: 0}
-    m_TargetPositionWeight: 1
-    m_TargetRotationWeight: 1
-    m_HintWeight: 1
-    m_MaintainTargetPositionOffset: 0
-    m_MaintainTargetRotationOffset: 0
 --- !u!4 &2670168876901551657 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 2563496969622287784, guid: 80cc31f2cc25b8045874e078aecddd46, type: 3}
   m_PrefabInstance: {fileID: 476544399286025089}
   m_PrefabAsset: {fileID: 0}
---- !u!114 &5179644238449288031
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 5553653695474577722}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: aeda7bfbf984f2a4da5ab4b8967b115d, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Unity.Animation.Rigging::UnityEngine.Animations.Rigging.TwoBoneIKConstraint
-  m_Weight: 1
-  m_Data:
-    m_Root: {fileID: 6251188022977521849}
-    m_Mid: {fileID: 6938436179088311672}
-    m_Tip: {fileID: 6674724203495140930}
-    m_Target: {fileID: 6699786381531832581}
-    m_Hint: {fileID: 0}
-    m_TargetPositionWeight: 1
-    m_TargetRotationWeight: 1
-    m_HintWeight: 1
-    m_MaintainTargetPositionOffset: 0
-    m_MaintainTargetRotationOffset: 0
 --- !u!4 &6185901159662019716 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: 6000407479487422213, guid: 80cc31f2cc25b8045874e078aecddd46, type: 3}
