@@ -5,7 +5,8 @@ using UnityEngine;
 public class PlayerNameTag : MonoBehaviour
 {
     [SerializeField] private GameObject tagPrefab;
-    [SerializeField, Min(0f)] private float heightAboveHead = 0.35f;
+    [SerializeField, Min(0f)] private float heightAboveHead = 0.65f;
+    [SerializeField, Min(0.0001f)] private float worldScale = 0.003f;
     [SerializeField, Min(0.1f)] private float billboardTurnSpeed = 12f;
 
     private FourSquareFusionPlayer player;
@@ -50,7 +51,7 @@ public class PlayerNameTag : MonoBehaviour
         if (worldCanvas != null)
             worldCanvas.worldCamera = viewerCamera;
 
-        Vector3 directionToViewer = viewerCamera.transform.position - tagInstance.transform.position;
+        Vector3 directionToViewer = tagInstance.transform.position - viewerCamera.transform.position;
         if (directionToViewer.sqrMagnitude <= 0.0001f)
             return;
 
@@ -86,11 +87,13 @@ public class PlayerNameTag : MonoBehaviour
         RectTransform canvasRect = worldCanvas.transform as RectTransform;
         if (canvasRect != null)
             canvasRect.sizeDelta = new Vector2(220f, 48f);
-        tagInstance.transform.localScale = Vector3.one * 0.001f;
+        tagInstance.transform.localScale =         Vector3.one * worldScale;
 
-        text.fontSize = 24f;
-        text.fontStyle = FontStyles.Normal;
-        text.color = new Color(1f, 1f, 1f, 0.9f);
+                text.fontSize = 36f;
+                text.fontStyle = FontStyles.Bold;
+                text.color = Color.white;
+                text.outlineWidth = 0.25f;
+                text.outlineColor = Color.black;
         text.alignment = TextAlignmentOptions.Center;
     }
 

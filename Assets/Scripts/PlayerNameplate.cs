@@ -6,6 +6,8 @@ public sealed class PlayerNameplate : MonoBehaviour
 {
     [SerializeField] private TMP_Text label;
     [SerializeField, Min(0.1f)] private float billboardTurnSpeed = 12f;
+    [SerializeField, Min(0.1f)] private float worldScale = 1.75f;
+    [SerializeField, Min(1f)] private float fontSize = 48f;
 
     private Camera viewCamera;
 
@@ -40,21 +42,29 @@ public sealed class PlayerNameplate : MonoBehaviour
         transform.localPosition = localOffset;
         viewCamera = playerCamera;
         label.text = playerName;
+        transform.localScale = Vector3.one * worldScale;
+        label.fontSize = fontSize;
+        label.fontStyle = FontStyles.Bold;
+        label.color = Color.white;
+        label.outlineWidth = 0.25f;
+        label.outlineColor = Color.black;
         gameObject.SetActive(!hidden);
     }
 
     private void LateUpdate()
     {
-        if (viewCamera == null)
-            viewCamera = Camera.main;
-        if (viewCamera == null)
+        Camera cam = Camera.main;
+        if (cam == null || !cam.isActiveAndEnabled)
+            cam = viewCamera != null && viewCamera.isActiveAndEnabled ? viewCamera : null;
+        if (cam == null)
             return;
 
-        Vector3 towardViewer = viewCamera.transform.position - transform.position;
-        if (towardViewer.sqrMagnitude <= 0.0001f)
+        // TMP text reads correctly when its forward points away from the viewer.
+        Vector3 awayFromViewer = transform.position - cam.transform.position;
+        if (awayFromViewer.sqrMagnitude <= 0.0001f)
             return;
 
-        Quaternion targetRotation = Quaternion.LookRotation(towardViewer, Vector3.up);
+        Quaternion targetRotation = Quaternion.LookRotation(awayFromViewer, Vector3.up);
         float blend = 1f - Mathf.Exp(-billboardTurnSpeed * Time.deltaTime);
         transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, blend);
     }
