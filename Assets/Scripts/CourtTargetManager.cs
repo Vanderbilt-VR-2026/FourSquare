@@ -31,6 +31,7 @@ public class CourtTargetManager : MonoBehaviour
     [Header("VR Visual Feedback")]
     [SerializeField] private bool showVisualGridInGame = false;
     [SerializeField] private bool showTargetIndicator = true;
+    [SerializeField] private bool showStrikeFeedback = true;
 
     private readonly Vector3[] targetPositions = new Vector3[SquareCount * TargetsPerSquare];
     private Bounds courtBounds;
@@ -106,7 +107,10 @@ public class CourtTargetManager : MonoBehaviour
             CreateTargetIndicator();
         }
 
-        CreateFeedbackText();
+        if (showStrikeFeedback)
+        {
+            CreateFeedbackText();
+        }
     }
 
     private void Update()
