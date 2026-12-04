@@ -1,94 +1,327 @@
+# FourSquare VR — Sprint 5
 
-# FourSquare VR — Sprint 1
+## 1. Project Overview
 
-FourSquare VR is a virtual reality recreation of the traditional Four Square game, developed for Meta Quest using Unity. The goal of the project is to create an interactive multiplayer VR experience where players can enter a Four Square court, interact with the ball using VR controllers, and create or join rooms to play with other players.
+FourSquare VR is a multiplayer virtual reality recreation of the traditional Four Square playground game, developed using Unity for Meta Quest headsets.
 
-The project is developed using **Unity 6.3 LTS (6000.3.23f1)** with the **XR Interaction Toolkit** and is currently targeting **Meta Quest 3 / Android**.
+The game allows up to four players to compete on a virtual Four Square court within a shared City environment. Players use their VR controllers to hit the ball, avoid gameplay faults, and advance through the rankings to reach the highest position, known as King.
 
-## Getting Started
+The project combines VR interactions, Photon Fusion multiplayer networking, Photon Voice communication, physics-based gameplay, cartoon-style avatars, and a stylized virtual city environment.
 
-Open the project in Unity and load:
+### Gameplay Flow
 
-`Assets/Scenes/MainScene.unity`
+**Start Screen → How To Play / Create or Join Room → Multiplayer Lobby → City Gameplay → End Screen → Play Again**
 
-The Main Scene contains the current VR player setup, Four Square environment, start-screen interface, game-state management, and gameplay components.
+---
 
-For headset testing, connect a Meta Quest device with Developer Mode and USB debugging enabled, switch the Unity build platform to Android, and use **Build and Run**.
+## 2. Sprint 5 Overview
 
-## VR Controls and Interaction
+During Sprint 5, the team focused on completing the core gameplay features, improving the multiplayer experience, resolving existing bugs, and refining the overall visual design of FourSquare VR.
 
-The player uses the Quest controllers to interact with the VR environment.
+Building on the implementations from previous sprints, the team worked toward delivering a more polished, interactive, and user-friendly multiplayer VR experience.
 
-Controller interactions currently include pointing at and selecting world-space UI elements and interacting with gameplay objects. The project also includes the foundation for ball interaction and physics-based Four Square gameplay.
+### Major Development Areas
 
-Unnecessary locomotion actions such as jumping and joystick-based movement/rotation have been removed from the current player setup so that players remain oriented toward the Four Square court during gameplay.
+- Real-time scoreboard and player ranking improvements.
+- Cartoon-style player avatar implementation.
+- Ball physics and gameplay rule refinements.
+- Automatic background music ducking during voice communication.
+- Multiplayer room validation and connection feedback.
+- Automatic uppercase room codes.
+- Room creation and joining loading animations.
+- Interactive How To Play tutorial carousel.
+- Improved controller instructions and gameplay guidance.
+- Consistent UI fonts, colors, and button styling.
+- Improved indicators above the Four Square court.
+- End Scene environment and mesh enhancements.
+- Multiplayer networking and gameplay bug fixes.
+- Final project poster and demonstration preparation.
+- Multiplayer testing on Meta Quest headsets.
 
-## Start Screen and Room Creation
+---
 
-Sprint 1 introduces a VR start-screen interface with the following options:
+## 3. Sprint 5 Implementations
 
-- **Create Room**
-- **Join Room**
-- **Quit**
+### 3.1 Real-Time Scoreboard and Player Rankings
 
-The Create Room and Join Room interfaces include Back navigation to return to the main start screen.
+The scoreboard was enhanced to provide players with clear information about their performance throughout the game.
 
-Selecting **Create Room** generates a random four-letter room code, such as `FRJE`. Generated codes are checked against codes already generated during the current session to prevent local duplicates.
+The scoreboard displays:
 
-The current room-code implementation is local. Multiplayer room registration and validation across different Quest devices will be integrated with the networking system in a later sprint.
+- Player names.
+- Current player rankings.
+- Time spent in each rank.
+- Player scores.
 
-Fusion networking is available for gameplay in the City scene. In Unity, run **FourSquare > Configure Fusion Gameplay** once to bake the XR player and ball prefabs, register them with Fusion, and add/configure the game manager and session bootstrap on the City court. Run this setup again if the City popup reports that no `GameStateManager` exists. The scene joins the shared session `FourSquareVR` automatically, with a four-player limit. All devices must use this same session name and load the City scene. In the court popup, aim either controller ray at a button to highlight it, then squeeze that controller's trigger. Any joined player can start the game: players are assigned King, Queen, Jack, and Peasant in Fusion join order, and the single shared ball drops into the King's square. **Exit Court** returns the player to the floor beside the court. The Create Room and Join Room panels are not yet connected to Fusion; they remain unchanged.
+The scoreboard updates during gameplay, allowing players to track their progress and compete for higher positions on the court.
 
-### Solo practice court
+These improvements provide a more engaging and competitive multiplayer experience.
 
-1. Open `Assets/Scenes/City.unity` and select **Solo Practice Court** in the Hierarchy. If it is missing, choose **FourSquare > Add Solo Practice Court**.
-2. Move the object to a clear, level area away from the main court. Keep its scale at `(1, 1, 1)` and its Y axis upright. The cyan gizmo shows the court footprint.
-3. For a solo session, enable **Move Local Player To Practice On Start**. Disable it before normal multiplayer sessions. Adjust **First Serve Delay** and **Auto Serve Interval** as needed; save the scene.
-4. Enter City through the normal room flow. The local rig moves to the green practice square; the court, ball, and status board are created at runtime. Start the main game only when you want to return to the main court.
+### 3.2 Player Avatar Implementation
 
-The practice ball and rules are local and do not use the main game manager. A valid return lands in another practice square, then the next auto-serve starts after the point reset delay. Guided returns bias aim and speed toward a valid opposing square, so they cannot reliably be aimed at a line, out of bounds, or back into the player's own square to deliberately test those faults.
+Cartoon-style avatars were introduced to improve player representation within the virtual environment.
 
-The tuning panel is generated beside the practice court at runtime. Aim either tracked controller at its buttons and press the trigger; **Copy / Log Values** writes the settings to the Unity log and the platform clipboard when available. The three presets and **Reset Defaults** affect practice only. Turn on **Auto rally** to have the opposing square return a valid shot instead of ending the point. Spread, edge margin, aim sensitivity, serve interval and auto rally are practice-only; copy restitution, flight multiplier, apex height, gravity scale and hit radius into the corresponding ball controller Inspector fields to try them on the main or test ball.
+The avatar implementation focuses on:
 
-The arc apex is measured above the higher of the launch and landing points. Restitution scales vertical rebound **velocity**, so rebound height scales with its square. For example, a 1.25 m serve, 0.75 m arc and 0.60 restitution produce an approximately 2 m incoming apex and 0.86 m rebound apex at the ball centre under ideal conditions. There is no artificial bounce-height boost. Flight multiplier scales time locally for that ball: its effective gravity is `Physics.gravity * gravityScale * flightMultiplier²`, keeping the target and arc consistent. Practice gravity and flight changes apply on the next launch; restitution and hit radius update during the rally. Flight-time limits can constrain the requested apex.
+- Creating visually consistent player characters.
+- Integrating avatars with VR player movement.
+- Representing player head and hand movements.
+- Synchronizing player representations across multiplayer sessions.
+- Matching the visual style of the City environment.
 
-The project defines `FourSquareBall` and `FourSquarePlayer` layers. Ball controllers put their ball on `FourSquareBall`, Fusion-player and standalone XR Origin colliders are assigned to `FourSquarePlayer`, and ball collisions with that layer and the existing UI, Head and LocalHead layers are disabled at runtime. Tracked hand markers remain on their own layers for hit detection. Leave court surfaces on a layer that collides with `FourSquareBall`; custom player or UI colliders outside those hierarchies need one of the excluded layers.
+The avatars help make multiplayer interactions feel more social and immersive.
 
-On the main court, one active player can rally across all four squares without an elimination on an in-bounds bounce; the ball resets when it leaves the court. With two or more players normal faults apply and lower unoccupied squares are inactive. Square 4 (King) is northwest, Square 3 (Queen) northeast, Square 2 (Jack) southwest, and Square 1 (Peasant) southeast. The four-player room cap remains unchanged.
+### 3.3 Ball Physics and Gameplay Improvements
 
-## Game State and Environment
+The team continued refining ball physics and court interactions to improve gameplay consistency.
 
-Sprint 1 establishes the initial architecture required for Four Square gameplay.
+These improvements focus on:
 
-The project includes a `GameStateManager` and supporting game-state types for tracking gameplay information. Graybox environments and the Four Square court have also been created to provide the foundation for gameplay development and testing.
+- Ball movement and collision detection.
+- Controller-based ball interactions.
+- Ball bounce behavior.
+- Court boundary detection.
+- Gameplay fault detection.
+- Player ranking and court position changes.
+- Ball reset and gameplay synchronization.
 
-Ball hit, bounce, and physics mechanics have been developed as part of the initial gameplay interaction system.
+The ball also dynamically changes color depending on the court square it enters, providing immediate visual feedback during gameplay.
 
-## Sprint 1 Progress
+### 3.4 Automatic Music Ducking
 
-During Sprint 1, the team focused on building the core VR foundation required for future multiplayer gameplay. Work completed during the sprint includes the initial VR scene and controller input, VR start-screen UI, Create Room and Join Room navigation, game-state management, graybox environments and Four Square court development, and initial ball hit and bounce mechanics.
+Background music was improved to support clearer multiplayer voice communication.
 
-Additional Sprint 1 work includes integrating the gameplay ball into the main scene, developing the end-screen UI as a separate scene, and implementing four-letter room-code generation for the Create Room workflow.
+During testing, background music sometimes made it difficult for players to hear one another. To address this issue, automatic music ducking was implemented.
 
-## Current Development
+The implementation includes:
 
-The project currently provides the foundation for the complete Four Square gameplay loop:
+- Detecting voice activity during multiplayer sessions.
+- Automatically reducing background music volume when players speak.
+- Restoring the original music volume when players stop speaking.
+- Integrating audio volume control with the existing Unity Audio Mixer.
 
-`Start Screen → Create/Join Room → Four Square Game → End Screen`
+This improvement allows players to communicate more comfortably without manually adjusting the background music volume.
 
-Some parts of this flow are still under development and integration. In particular, the start-screen room panels do not yet select or create Fusion sessions, and generated room codes are not connected to a shared multiplayer room registry.
+### 3.5 Multiplayer Room Feedback
 
-## Next Steps
+The room creation and joining experience was enhanced to provide clearer feedback to players.
 
-Future development will focus on connecting room creation and room-code entry to the multiplayer networking system, allowing multiple Quest users to join the same room, completing the player lobby flow, integrating the start/game/end scenes, and continuing development of the full Four Square gameplay experience.
+The implementation includes:
 
+- Automatically converting room codes to uppercase while typing.
+- Validating four-letter room codes.
+- Displaying error messages for invalid room codes.
+- Displaying feedback when a room cannot be joined.
+- Providing loading feedback during room creation and joining.
+- Preventing repeated connection requests while a connection is in progress.
 
+These improvements make multiplayer room interactions more intuitive and help players understand connection-related issues.
 
-| Team Member   | Major(s) | Relevant Skills | Responsibilities |
-| -------- | ------- | ------- | ------- | 
-| Helen Wu  | CS/Math | 3D modeling, Figma, Full-stack Development, Godot | Develop game assets, Backend development, Git repo manager |
-| Alfred Tapia | CS | VR, 3D modeling, Git, Full-stack Development | Develop game assets, Networking, Backend development |
-| Gwen Goetz | Vocal Performance | Git, Backend Development, Sound Design | Story/task management, Backend development, Networking |
-| Sreepriya Damuluru | CS | Full-stack Development, Git,  | Spring update submissions, Backend development |
+### 3.6 Room Creation and Joining Animations
 
-Four Square is a multiplayer playground game where four players are attempting to reach the highest level square (King). Players will be hitting a ball back and forth across the court, and they are avoiding elimination from missing the ball or hitting it out. 
+Loading animations were introduced to provide visual feedback while multiplayer connections are being established.
+
+The Create Room button displays an animated **CREATING ROOM...** message, while the Join button displays **JOINING...**.
+
+The original button labels are restored when the connection process finishes.
+
+This improvement provides a more responsive user experience and maintains consistency with the existing Start Screen design.
+
+### 3.7 Interactive How To Play Tutorial
+
+The original How To Play panel was redesigned into an interactive four-page tutorial carousel.
+
+The tutorial introduces players to the game in the following order:
+
+**Page 1 — Create or Join a Room**
+
+- Creating a multiplayer room.
+- Sharing a four-letter room code with friends.
+- Joining an existing multiplayer session.
+- Entering the City environment.
+
+**Page 2 — VR Controller Guide**
+
+- Using the left thumbstick to move around the City.
+- Holding the A button to start the game.
+- Pressing the B button to show or hide room information.
+- Holding the B button to exit the game.
+
+**Page 3 — How to Hit the Ball**
+
+- Using virtual hands and VR controllers to hit the ball.
+- Aiming toward another player's square.
+- Keeping the ball in play.
+- Understanding the ball's dynamic color changes.
+
+**Page 4 — Game Rules and Scoreboard**
+
+- Understanding the Four Square court.
+- Avoiding gameplay faults.
+- Advancing through player rankings.
+- Tracking rank, time in rank, and score.
+
+The tutorial includes Previous, Next, and Back buttons, along with a dynamic page indicator.
+
+A separate `TutorialCarousel.cs` script manages page navigation and visibility.
+
+The tutorial was also updated to use the existing game fonts, colors, and button styles to maintain visual consistency.
+
+### 3.8 User Interface and Visual Consistency
+
+The team continued improving the user interface across different game scenes.
+
+These improvements include:
+
+- Consistent fonts and colors across menus.
+- Improved button styling and positioning.
+- More readable tutorial instructions.
+- Improved room connection feedback.
+- Refined UI layouts and screen transitions.
+- Better visual consistency between the Start Screen and End Screen.
+
+These changes aim to create a cohesive and accessible VR user experience.
+
+### 3.9 Court Indicator Improvements
+
+The indicator above the Four Square court was improved to provide clearer visual information to players.
+
+The improvements focus on:
+
+- Better indicator visibility.
+- Improved positioning above the court.
+- Clearer gameplay information.
+- Improved readability within the VR environment.
+
+These changes help players understand the current gameplay state while interacting with the court.
+
+### 3.10 End Scene Enhancements
+
+The End Scene was further improved by adding meshes and refining the environment.
+
+The improvements focus on:
+
+- Enhancing the visual appearance of the End Scene.
+- Maintaining consistency with the overall game environment.
+- Improving the presentation of end-game results.
+- Supporting a smoother transition between gameplay and the end-game experience.
+
+Players can view their results and choose to play again after completing a game.
+
+### 3.11 Multiplayer Networking and Bug Fixes
+
+The team continued addressing multiplayer and gameplay issues identified during previous sprints and headset testing.
+
+Development efforts focused on:
+
+- Multiplayer session reliability.
+- Player and ball synchronization.
+- Room creation and joining functionality.
+- Court interactions and player positioning.
+- Gameplay state transitions.
+- UI interaction issues.
+- Avatar and player representation.
+- GitHub merge conflicts and feature integration.
+
+Regular pull request reviews and collaborative testing helped the team integrate individual contributions into the shared project.
+
+### 3.12 Final Project Poster and Demonstration
+
+The team prepared a final project poster and demonstration materials to present the completed FourSquare VR experience.
+
+The poster includes:
+
+- Project concept and objectives.
+- Design and user experience.
+- Gameplay screenshots.
+- VR controller interactions.
+- Multiplayer networking and voice communication.
+- Scoreboard and dynamic ball color functionality.
+- Technical challenges and solutions.
+- Individual team contributions.
+- Future development opportunities.
+
+The demonstration materials highlight how virtual reality can recreate the social and competitive experience of a traditional playground game.
+
+---
+
+## 4. Testing and Quality Assurance
+
+During Sprint 5, the team focused on testing the integrated gameplay experience using Unity and Meta Quest headsets.
+
+### Testing Areas
+
+- Room creation and joining.
+- Room code validation and error feedback.
+- Multiplayer voice communication.
+- Automatic background music ducking.
+- Player movement and controller interactions.
+- Avatar representation and synchronization.
+- Ball physics and court interactions.
+- Gameplay rules and player rankings.
+- Real-time scoreboard updates.
+- Tutorial carousel navigation.
+- Court indicator visibility.
+- End Scene functionality.
+- Overall multiplayer gameplay experience.
+
+Testing was used to identify remaining issues, improve usability, and refine the game before the final project demonstration.
+
+---
+
+## 5. Sprint 5 Progress Summary
+
+During Sprint 5, the FourSquare VR team focused on completing the core gameplay experience and improving the overall quality of the game.
+
+One of the major accomplishments was enhancing the **real-time scoreboard and player ranking system**, allowing players to track their performance throughout gameplay. The team also introduced **cartoon-style avatars** and continued improving ball physics, court interactions, and multiplayer synchronization.
+
+The multiplayer communication experience was improved through **automatic music ducking**, which reduces background music volume when players speak. Additional room interaction improvements included uppercase room codes, validation messages, connection error feedback, and animated loading buttons.
+
+The **How To Play tutorial** was redesigned into a four-page interactive carousel with specific VR controller instructions, room creation guidance, ball interaction instructions, and gameplay rules. The tutorial was also updated to match the existing visual style of the game.
+
+Additional improvements included enhanced court indicators, new End Scene meshes, UI refinements, and gameplay bug fixes. The team continued reviewing pull requests, resolving merge conflicts, and testing integrated features on Meta Quest headsets.
+
+Overall, Sprint 5 brought together the major features developed throughout the semester and focused on delivering a polished, accessible, and immersive multiplayer VR experience.
+
+---
+
+## 6. Future Work
+
+Although the core gameplay experience has been developed, several opportunities remain for future improvements.
+
+Potential enhancements include:
+
+- Further refining ball physics and multiplayer synchronization.
+- Improving avatar animations and introducing avatar customization.
+- Adding an interactive practice mode for new players.
+- Introducing additional court environments and game modes.
+- Implementing public matchmaking.
+- Adding persistent leaderboards and player statistics.
+- Improving accessibility and VR comfort settings.
+- Conducting additional multiplayer testing across different devices.
+- Optimizing gameplay performance and network reliability.
+
+These improvements could further enhance the social, competitive, and immersive aspects of FourSquare VR.
+
+---
+
+## Note on AI Usage
+
+Our team used GitHub Copilot in Visual Studio Code and other AI-assisted development tools throughout the project.
+
+AI tools were used to help generate and explain code, troubleshoot errors, resolve merge conflicts, explore potential implementations, and assist with project documentation.
+
+All AI-generated suggestions were reviewed by team members, who remained responsible for understanding, integrating, testing, and validating the code within the project.
+
+---
+
+## Team Members
+
+| Team Member | Major(s) | Relevant Skills | Responsibilities |
+|---|---|---|---|
+| Helen Wu | CS/Math | 3D Modeling, Figma, Full-stack Development, Godot | UI/UX design, game assets, City environment, backend development, End Scene enhancements, GitHub repository management, and PR reviews |
+| Alfred Tapia | CS | VR, 3D Modeling, Git, Full-stack Development | Multiplayer networking, scoreboard implementation, UI design, gameplay bug fixes, backend development, and PR reviews |
+| Gwen Goetz | Vocal Performance | Git, Backend Development, Sound Design | Ball physics, avatar development, sound design, UI enhancements, networking, project management, and PR reviews |
+| Sreepriya Damuluru | CS | Full-stack Development, Git | Multiplayer room functionality, voice chat, automatic music ducking, connection feedback, tutorial development, PR reviews, sprint documentation, and poster design |
+
+---
