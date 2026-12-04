@@ -234,9 +234,11 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
 
         NetworkRunner spawningRunner = runner;
         playerSpawnInProgressRunner = spawningRunner;
-        GetLocalPlayerSpawn(out Vector3 playerPosition, out Quaternion playerRotation);
         try
         {
+            if (!TryGetLocalPlayerSpawn(out Vector3 playerPosition, out Quaternion playerRotation))
+                return;
+
             NetworkObject spawnedPlayer = await spawningRunner.SpawnAsync(
                 playerPrefab, playerPosition, playerRotation, spawningRunner.LocalPlayer);
             if (this == null || spawningRunner == null || spawningRunner != runner || !spawningRunner.IsRunning)
@@ -326,63 +328,89 @@ public class FourSquareFusionSession : MonoBehaviour, INetworkRunnerCallbacks
         }
     }
 
-    private void GetLocalPlayerSpawn(out Vector3 position, out Quaternion rotation)
+    private bool TryGetLocalPlayerSpawn(out Vector3 position, out Quaternion rotation)
     {
-        Unity.XR.CoreUtils.XROrigin[] existingRigs =
-            FindObjectsByType<Unity.XR.CoreUtils.XROrigin>(FindObjectsSortMode.None);
-        Transform joinSpawn = GetJoinSpawn();
-        if (joinSpawn != null)
+        position = default;
+        rotation = Quaternion.identity;
+        if (runner == null || joinSpawnsRoot == null)
         {
-            position = joinSpawn.position;
-            rotation = joinSpawn.rotation;
-        }
-        else
-        {
-            position = playerSpawnPoint != null ? playerSpawnPoint.position : transform.position;
-            rotation = playerSpawnPoint != null ? playerSpawnPoint.rotation : transform.rotation;
+            Debug.LogError("Cannot spawn a player without a runner and Join Spawns.", this);
+            return false;
         }
 
-        if (joinSpawn == null && playerSpawnPoint == null)
+        int playerIndex = runner.LocalPlayer.AsIndex;
+        Transform joinSpawn = playerIndex >= 0 ? joinSpawnsRoot.Find($"Player{playerIndex + 1}") : null;
+        if (joinSpawn == null)
         {
-            Debug.LogWarning(
-                "No join spawn point is assigned. The VR Player will spawn at the Fusion session object's position. " +
-                "Assign Join Spawns in the City scene.",
-                this);
+            Debug.LogError($"No join spawn is configured for player index {playerIndex}.", this);
+            return false;
         }
 
-        foreach (Unity.XR.CoreUtils.XROrigin rig in existingRigs)
+        CharacterController prefabController = playerPrefab.GetComponent<CharacterController>();
+        if (prefabController == null)
         {
+            Debug.LogError("The player prefab requires a CharacterController to check spawn clearance.", playerPrefab);
+            return false;
+        }
+
+        float radius = prefabController.radius * Mathf.Max(
+            Mathf.Abs(playerPrefab.transform.lossyScale.x), Mathf.Abs(playerPrefab.transform.lossyScale.z));
+        float minimumSeparation = radius * 2f + 0.1f;
+        List<Transform> configuredSpawns = new List<Transform>();
+        foreach (Transform spawn in joinSpawnsRoot)
+        {
+            foreach (Transform other in configuredSpawns)
+            {
+                Vector2 separation = new Vector2(
+                    spawn.position.x - other.position.x, spawn.position.z - other.position.z);
+                if (separation.sqrMagnitude < minimumSeparation * minimumSeparation)
+                {
+                    Debug.LogError($"Join spawns '{spawn.name}' and '{other.name}' overlap.", joinSpawnsRoot);
+                    return false;
+                }
+            }
+            configuredSpawns.Add(spawn);
+        }
+
+        FourSquareFusionPlayer[] existingPlayers = FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None);
+        if (!IsJoinSpawnClear(joinSpawn, radius, existingPlayers))
+        {
+            Debug.LogError($"Join spawn '{joinSpawn.name}' is occupied; the local player cannot spawn safely.", this);
+            return false;
+        }
+
+        position = joinSpawn.position;
+        rotation = joinSpawn.rotation;
+        foreach (Unity.XR.CoreUtils.XROrigin rig in FindObjectsByType<Unity.XR.CoreUtils.XROrigin>(FindObjectsSortMode.None))
+        {
+            if (rig.GetComponentInParent<NetworkObject>() != null)
+                continue;
             rig.gameObject.SetActive(false);
             Destroy(rig.gameObject);
         }
+        return true;
     }
 
-    private Transform GetJoinSpawn()
+    private static bool IsJoinSpawnClear(Transform spawn, float radius, FourSquareFusionPlayer[] players)
     {
-        if (joinSpawnsRoot == null)
+        foreach (FourSquareFusionPlayer player in players)
         {
-            Debug.LogError(
-                "Join Spawns is not assigned. The VR Player cannot be placed by join order.",
-                this);
-            return null;
-        }
+            if (player == null || player.Object == null || !player.Object.IsValid)
+                continue;
 
-        int playerNumber = runner != null ? runner.LocalPlayer.PlayerId : 0;
-        if (playerNumber < 1)
-        {
-            Debug.LogError("The local Fusion player has no valid join-order ID.", this);
-            return null;
+            CharacterController controller = player.GetComponent<CharacterController>();
+            float otherRadius = controller != null
+                ? controller.radius * Mathf.Max(Mathf.Abs(player.transform.lossyScale.x), Mathf.Abs(player.transform.lossyScale.z))
+                : radius;
+            Vector3 otherPosition = controller != null
+                ? player.transform.TransformPoint(controller.center)
+                : player.transform.position;
+            Vector2 separation = new Vector2(spawn.position.x - otherPosition.x, spawn.position.z - otherPosition.z);
+            float clearance = radius + otherRadius + 0.1f;
+            if (separation.sqrMagnitude < clearance * clearance)
+                return false;
         }
-
-        Transform spawn = joinSpawnsRoot.Find($"Player{playerNumber}");
-        if (spawn == null)
-        {
-            Debug.LogError(
-                $"Join Spawns is missing a Player{playerNumber} child for the local Fusion player.",
-                joinSpawnsRoot);
-        }
-
-        return spawn;
+        return true;
     }
 
     private void OnDestroy()

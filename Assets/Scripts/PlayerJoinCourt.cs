@@ -35,6 +35,7 @@ public sealed class PlayerJoinCourt : MonoBehaviour
     private const float PlayerSpawnTolerance = 1f;
     private static readonly List<PlayerJoinCourt> activeCourts = new List<PlayerJoinCourt>();
     private CourtLeaderboardBillboard leaderboardBillboard;
+    private bool boundaryWarningLogged;
 
     public static bool CanStartGame
     {
@@ -336,27 +337,84 @@ public sealed class PlayerJoinCourt : MonoBehaviour
             return;
 
         Transform boundsTransform = courtBounds.transform;
-        Vector3 localPosition = boundsTransform.InverseTransformPoint(xrOrigin.transform.position);
         Vector3 localSpawnPosition = boundsTransform.InverseTransformPoint(squareSpawnPoint.position);
         Vector3 halfSize = courtBounds.size * 0.5f;
         CharacterController characterController = xrOrigin.GetComponent<CharacterController>();
-        float inset = characterController != null ? characterController.radius : 0.2f;
+        if (characterController == null || xrOrigin.Camera == null)
+        {
+            if (!boundaryWarningLogged)
+            {
+                Debug.LogError("Cannot constrain the court player without a CharacterController and XR camera.", xrOrigin);
+                boundaryWarningLogged = true;
+            }
+            return;
+        }
 
-        float minX = localSpawnPosition.x < courtBounds.center.x
+        Vector3 scale = boundsTransform.lossyScale;
+        if (Mathf.Abs(scale.x) < 0.0001f || Mathf.Abs(scale.z) < 0.0001f)
+        {
+            if (!boundaryWarningLogged)
+            {
+                Debug.LogError("Cannot constrain the court player with zero-sized court bounds.", courtBounds);
+                boundaryWarningLogged = true;
+            }
+            return;
+        }
+        float radius = characterController.radius * Mathf.Max(
+            Mathf.Abs(xrOrigin.transform.lossyScale.x), Mathf.Abs(xrOrigin.transform.lossyScale.z));
+        float insetX = radius / Mathf.Abs(scale.x);
+        float insetZ = radius / Mathf.Abs(scale.z);
+
+        bool soloPractice = FoursquareGameManager.Instance != null &&
+            FoursquareGameManager.Instance.IsSoloPractice;
+        float minX = soloPractice || localSpawnPosition.x < courtBounds.center.x
             ? courtBounds.center.x - halfSize.x
             : courtBounds.center.x;
-        float maxX = localSpawnPosition.x < courtBounds.center.x
+        float maxX = !soloPractice && localSpawnPosition.x < courtBounds.center.x
             ? courtBounds.center.x
             : courtBounds.center.x + halfSize.x;
-        float minZ = localSpawnPosition.z < courtBounds.center.z
+        float minZ = soloPractice || localSpawnPosition.z < courtBounds.center.z
             ? courtBounds.center.z - halfSize.z
             : courtBounds.center.z;
-        float maxZ = localSpawnPosition.z < courtBounds.center.z
+        float maxZ = !soloPractice && localSpawnPosition.z < courtBounds.center.z
             ? courtBounds.center.z
             : courtBounds.center.z + halfSize.z;
 
-        localPosition.x = Mathf.Clamp(localPosition.x, minX + inset, maxX - inset);
-        localPosition.z = Mathf.Clamp(localPosition.z, minZ + inset, maxZ - inset);
-        xrOrigin.transform.position = boundsTransform.TransformPoint(localPosition);
+        Vector3 headInOrigin = xrOrigin.transform.InverseTransformPoint(xrOrigin.Camera.transform.position);
+        Vector3 center = characterController.center;
+        if (!Mathf.Approximately(center.x, headInOrigin.x) || !Mathf.Approximately(center.z, headInOrigin.z))
+        {
+            center.x = headInOrigin.x;
+            center.z = headInOrigin.z;
+            characterController.center = center;
+        }
+
+        Vector3 cameraPosition = boundsTransform.InverseTransformPoint(xrOrigin.Camera.transform.position);
+        Vector3 controllerPosition = boundsTransform.InverseTransformPoint(
+            xrOrigin.transform.TransformPoint(characterController.center));
+        float minCorrectionX = minX + insetX - Mathf.Min(cameraPosition.x, controllerPosition.x);
+        float maxCorrectionX = maxX - insetX - Mathf.Max(cameraPosition.x, controllerPosition.x);
+        float minCorrectionZ = minZ + insetZ - Mathf.Min(cameraPosition.z, controllerPosition.z);
+        float maxCorrectionZ = maxZ - insetZ - Mathf.Max(cameraPosition.z, controllerPosition.z);
+        if (minCorrectionX > maxCorrectionX || minCorrectionZ > maxCorrectionZ)
+        {
+            if (!boundaryWarningLogged)
+            {
+                Debug.LogError("The tracked player and controller cannot both fit inside the assigned square.", xrOrigin);
+                boundaryWarningLogged = true;
+            }
+            return;
+        }
+
+        Vector3 localCorrection = new Vector3(
+            Mathf.Clamp(0f, minCorrectionX, maxCorrectionX),
+            0f,
+            Mathf.Clamp(0f, minCorrectionZ, maxCorrectionZ));
+        if (localCorrection.sqrMagnitude < 0.00000001f)
+            return;
+
+        Vector3 worldCorrection = boundsTransform.TransformVector(localCorrection);
+        worldCorrection.y = 0f;
+        xrOrigin.transform.position += worldCorrection;
     }
 }

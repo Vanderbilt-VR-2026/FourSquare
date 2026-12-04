@@ -39,6 +39,23 @@ The current room-code implementation is local. Multiplayer room registration and
 
 Fusion networking is available for gameplay in the City scene. In Unity, run **FourSquare > Configure Fusion Gameplay** once to bake the XR player and ball prefabs, register them with Fusion, and add/configure the game manager and session bootstrap on the City court. Run this setup again if the City popup reports that no `GameStateManager` exists. The scene joins the shared session `FourSquareVR` automatically, with a four-player limit. All devices must use this same session name and load the City scene. In the court popup, aim either controller ray at a button to highlight it, then squeeze that controller's trigger. Any joined player can start the game: players are assigned King, Queen, Jack, and Peasant in Fusion join order, and the single shared ball drops into the King's square. **Exit Court** returns the player to the floor beside the court. The Create Room and Join Room panels are not yet connected to Fusion; they remain unchanged.
 
+### Solo practice court
+
+1. Open `Assets/Scenes/City.unity` and select **Solo Practice Court** in the Hierarchy. If it is missing, choose **FourSquare > Add Solo Practice Court**.
+2. Move the object to a clear, level area away from the main court. Keep its scale at `(1, 1, 1)` and its Y axis upright. The cyan gizmo shows the court footprint.
+3. For a solo session, enable **Move Local Player To Practice On Start**. Disable it before normal multiplayer sessions. Adjust **First Serve Delay** and **Auto Serve Interval** as needed; save the scene.
+4. Enter City through the normal room flow. The local rig moves to the green practice square; the court, ball, and status board are created at runtime. Start the main game only when you want to return to the main court.
+
+The practice ball and rules are local and do not use the main game manager. A valid return lands in another practice square, then the next auto-serve starts after the point reset delay. Guided returns bias aim and speed toward a valid opposing square, so they cannot reliably be aimed at a line, out of bounds, or back into the player's own square to deliberately test those faults.
+
+The tuning panel is generated beside the practice court at runtime. Aim either tracked controller at its buttons and press the trigger; **Copy / Log Values** writes the settings to the Unity log and the platform clipboard when available. The three presets and **Reset Defaults** affect practice only. Turn on **Auto rally** to have the opposing square return a valid shot instead of ending the point. Spread, edge margin, aim sensitivity, serve interval and auto rally are practice-only; copy restitution, flight multiplier, apex height, gravity scale and hit radius into the corresponding ball controller Inspector fields to try them on the main or test ball.
+
+The arc apex is measured above the higher of the launch and landing points. Restitution scales vertical rebound **velocity**, so rebound height scales with its square. For example, a 1.25 m serve, 0.75 m arc and 0.60 restitution produce an approximately 2 m incoming apex and 0.86 m rebound apex at the ball centre under ideal conditions. There is no artificial bounce-height boost. Flight multiplier scales time locally for that ball: its effective gravity is `Physics.gravity * gravityScale * flightMultiplier²`, keeping the target and arc consistent. Practice gravity and flight changes apply on the next launch; restitution and hit radius update during the rally. Flight-time limits can constrain the requested apex.
+
+The project defines `FourSquareBall` and `FourSquarePlayer` layers. Ball controllers put their ball on `FourSquareBall`, Fusion-player and standalone XR Origin colliders are assigned to `FourSquarePlayer`, and ball collisions with that layer and the existing UI, Head and LocalHead layers are disabled at runtime. Tracked hand markers remain on their own layers for hit detection. Leave court surfaces on a layer that collides with `FourSquareBall`; custom player or UI colliders outside those hierarchies need one of the excluded layers.
+
+On the main court, one active player can rally across all four squares without an elimination on an in-bounds bounce; the ball resets when it leaves the court. With two or more players normal faults apply and lower unoccupied squares are inactive. Square 4 (King) is northwest, Square 3 (Queen) northeast, Square 2 (Jack) southwest, and Square 1 (Peasant) southeast. The four-player room cap remains unchanged.
+
 ## Game State and Environment
 
 Sprint 1 establishes the initial architecture required for Four Square gameplay.
