@@ -304,7 +304,7 @@ public class StartScreenUI : MonoBehaviour
         creatingRoom = creating;
         SetConnectionStatus(string.Empty);
         SetButtonLabel(creating ? createRoomButtonText : joinRoomConfirmButtonText,
-            creating ? "CREATING ROOM..." : "JOINING..");
+            creating ? "CREATING ROOM..." : "JOINING...");
     }
 
     private void EndConnectionFeedback()
