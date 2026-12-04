@@ -74,6 +74,86 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     [Networked] public int NetworkRole { get; set; }
     [Networked] public int NetworkPlayerNumber { get; set; }
     [Networked] public float NetworkMoveSpeed { get; set; }
+    // 0 = unassigned; otherwise palette index + 1.
+    [Networked] public int AvatarColorSlot { get; set; }
+
+    private static readonly Color[] AvatarPalette =
+    {
+        new Color(0.12f, 0.31f, 0.86f), // Royal Blue
+        new Color(0.86f, 0.08f, 0.24f), // Crimson Red
+        new Color(0.08f, 0.70f, 0.38f), // Emerald Green
+        new Color(1.00f, 0.75f, 0.00f), // Amber Gold
+        new Color(0.56f, 0.27f, 0.90f), // Violet
+        new Color(0.00f, 0.85f, 0.90f), // Cyan
+        new Color(1.00f, 0.43f, 0.31f), // Coral Orange
+        new Color(0.95f, 0.10f, 0.75f), // Magenta
+    };
+
+    private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+    private static readonly int ColorId = Shader.PropertyToID("_Color");
+    private MaterialPropertyBlock colorBlock;
+    private int appliedColorSlot = -1;
+    private Renderer[] appliedColorRenderers;
+    private Renderer appliedHeadRenderer;
+
+    private void EnsureUniqueColorSlot()
+    {
+        int mySlot = AvatarColorSlot;
+        var used = new HashSet<int>();
+        bool conflict = false;
+        foreach (FourSquareFusionPlayer other in FindObjectsByType<FourSquareFusionPlayer>(FindObjectsSortMode.None))
+        {
+            if (other == this || other.Object == null || !other.Object.IsValid) continue;
+            int otherSlot = other.AvatarColorSlot;
+            if (otherSlot == 0) continue;
+            used.Add(otherSlot);
+            if (otherSlot == mySlot && other.NetworkPlayerNumber < NetworkPlayerNumber)
+                conflict = true;
+        }
+
+        if (mySlot != 0 && !conflict) return;
+
+        for (int slot = 1; slot <= AvatarPalette.Length; slot++)
+        {
+            if (used.Contains(slot)) continue;
+            AvatarColorSlot = slot;
+            return;
+        }
+
+        AvatarColorSlot = (PlayerAuthority.RawEncoded % AvatarPalette.Length) + 1;
+    }
+
+    private void ApplyAvatarColor()
+    {
+        int slot = AvatarColorSlot;
+        if (slot <= 0) return;
+        if (slot == appliedColorSlot && appliedColorRenderers == avatarRenderers
+            && appliedHeadRenderer == squareHeadRenderer)
+            return;
+
+        appliedColorSlot = slot;
+        appliedColorRenderers = avatarRenderers;
+        appliedHeadRenderer = squareHeadRenderer;
+
+        Color color = AvatarPalette[(slot - 1) % AvatarPalette.Length];
+        colorBlock ??= new MaterialPropertyBlock();
+        if (avatarRenderers != null)
+        {
+            foreach (Renderer r in avatarRenderers)
+                ApplyColorToRenderer(r, color);
+        }
+        ApplyColorToRenderer(squareHeadRenderer, color);
+    }
+
+    private void ApplyColorToRenderer(Renderer r, Color color)
+    {
+        // Skip nameplate/UI renderers parented under the player.
+        if (r == null || r.GetComponentInParent<Canvas>() != null) return;
+        r.GetPropertyBlock(colorBlock);
+        colorBlock.SetColor(BaseColorId, color);
+        colorBlock.SetColor(ColorId, color);
+        r.SetPropertyBlock(colorBlock);
+    }
 
     public bool IsLocallyOwned => HasLocalAuthority;
     public bool HasPlayerAuthority => PlayerAuthority != PlayerRef.None;
@@ -981,6 +1061,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         {
             NetworkRole = (int)SquareRole.Spectator;
             NetworkPlayerNumber = PlayerAuthority.PlayerId;
+            EnsureUniqueColorSlot();
             CaptureLocalPose();
         }
 
@@ -1008,6 +1089,9 @@ public class FourSquareFusionPlayer : NetworkBehaviour
 
     public override void FixedUpdateNetwork()
     {
+        if (Object.HasStateAuthority && HasPlayerAuthority && Runner.Tick % 32 == 0)
+            EnsureUniqueColorSlot();
+
         if (!HasLocalAuthority) return;
 
         CaptureLocalPose();
@@ -1061,6 +1145,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         }
 
         UpdateHandRoles();
+        ApplyAvatarColor();
 
         bool isLocal = HasLocalAuthority;
         if (squareHeadRenderer != null)
@@ -1092,6 +1177,9 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         ReadLocalPose(head, NetworkHeadPosition, NetworkHeadRotation);
         ReadLocalPose(leftHand, NetworkLeftHandPosition, NetworkLeftHandRotation);
         ReadLocalPose(rightHand, NetworkRightHandPosition, NetworkRightHandRotation);
+
+        if (head != null)
+            UpdateBodyPositionAndRotation(head.position, head.rotation);
     }
 
     private void LateUpdate()
