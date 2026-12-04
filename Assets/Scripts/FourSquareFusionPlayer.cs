@@ -121,6 +121,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
 
     private BallHandMarker[] handMarkers;
     private Collider[] bodyColliders;
+    private float nextBallCollisionLayerRefresh;
     private static readonly List<XRInputSubsystem> inputSubsystems = new List<XRInputSubsystem>();
     private Camera rigCamera;
     private Renderer squareHeadRenderer;
@@ -166,6 +167,11 @@ public class FourSquareFusionPlayer : NetworkBehaviour
             if (foundStickman != null) stickmanTransform = foundStickman;
         }
 
+        if (avatarRenderers == null || avatarRenderers.Length == 0 || System.Array.TrueForAll(avatarRenderers, renderer => renderer == null))
+        {
+            avatarRenderers = GetComponentsInChildren<Renderer>(true);
+        }
+
         if (stickmanTransform != null)
         {
             if (mixamoAnimator == null) mixamoAnimator = stickmanTransform.GetComponent<Animator>();
@@ -184,11 +190,6 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         if (ikRightHandTarget == null) Debug.LogError("FourSquareFusionPlayer could not find Stickman/IK_Rig/RightHandTarget.", this);
 
         CreateSquareHead();
-        if (avatarRenderers == null || avatarRenderers.Length == 0 || System.Array.TrueForAll(avatarRenderers, renderer => renderer == null))
-        {
-            avatarRenderers = GetComponentsInChildren<Renderer>(true);
-        }
-
         rigCamera = head != null ? head.GetComponent<Camera>() : GetComponentInChildren<Camera>(true);
         handMarkers = GetComponentsInChildren<BallHandMarker>(true);
         foreach (BallHandMarker handMarker in handMarkers)
@@ -209,6 +210,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         bodyColliders = GetComponents<Collider>();
         if (GetComponent<PlayerNameTag>() == null)
             gameObject.AddComponent<PlayerNameTag>();
+        BallPhysicsTuning.ConfigurePlayerColliders(this);
     }
 
     private void Start()
@@ -1353,6 +1355,12 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         bool isLocal = isFusionRunning
             ? HasLocalAuthority
             : (Object == null || !Object.IsValid || Object.HasInputAuthority);
+        CharacterController controller = GetComponent<CharacterController>();
+        if (controller != null)
+            controller.enabled = isLocal;
+        else
+            Debug.LogError("VR Player requires a CharacterController for locomotion.", this);
+
         if (rigCamera != null) rigCamera.enabled = isLocal;
 
         foreach (AudioListener listener in GetComponentsInChildren<AudioListener>(true))
@@ -1371,7 +1379,8 @@ public class FourSquareFusionPlayer : NetworkBehaviour
             string typeName = behaviour.GetType().Name;
             if (typeName == "TrackedPoseDriver" || typeName == "InputActionManager"
                 || typeName == "ContinuousMoveProvider" || typeName == "SnapTurnProvider"
-                || typeName == "ContinuousTurnProvider" || typeName == "LocomotionMediator")
+                || typeName == "ContinuousTurnProvider" || typeName == "LocomotionMediator"
+                || typeName == "XRBodyTransformer")
             {
                 behaviour.enabled = isLocal;
             }
@@ -1443,6 +1452,11 @@ public class FourSquareFusionPlayer : NetworkBehaviour
 
     private void Update()
     {
+        if (Time.time >= nextBallCollisionLayerRefresh)
+        {
+            BallPhysicsTuning.ConfigurePlayerColliders(this);
+            nextBallCollisionLayerRefresh = Time.time + 0.5f;
+        }
         bool isFusionRunning = Runner != null && Runner.IsRunning;
         bool isLocal = isFusionRunning
             ? HasLocalAuthority

@@ -310,16 +310,19 @@ MonoBehaviour:
   restLinearSpeedThreshold: 0.15
   restAngularSpeedThreshold: 0.6
   groundCheckTolerance: 0.08
-  arcApexHeight: 1.25
-  minimumFlightTime: 0.85
-  maximumFlightTime: 2.5
+  arcApexHeight: 0.6
+  bounceRestitution: 0.9
+  gravityScale: 1
+  flightMultiplier: 1
+  minimumFlightTime: 0.2
+  maximumFlightTime: 10
   sourceSquare: 3
   horizontalStrikeDirection: {x: 0, y: 0, z: -1}
   swingSpeed: 2.5
   directionTurnSpeed: 90
   keyboardHandStrikeKey: 102
   handHitRadius: 0.32
-  minimumHandSpeed: 1
+  minimumHandSpeed: 0.45
   minimumHandApproachSpeed: 0.2
   hitCooldown: 0.25
 --- !u!82 &8252802612926192540

@@ -13,9 +13,13 @@ public sealed class FoursquareCourt : MonoBehaviour
     [SerializeField] private BoxCollider courtBounds;
     [Tooltip("Ordered Square 1 through Square 4. Square 4 is the King's square.")]
     [SerializeField] private Transform[] squareSpawnPoints = new Transform[SquareCount];
-    [SerializeField, Min(0f)] private float kingServeForwardOffset = 0.35f;
+    [SerializeField, Min(0f)] private float kingServeForwardOffset = 0.4375f;
     [SerializeField, Min(0.1f)] private float kingServeHeightOffset = 1.15f;
-    [SerializeField, Min(0f)] private float kingServeBoundaryInset = 0.35f;
+    [SerializeField, Min(0f)] private float kingServeBoundaryInset = 0.4375f;
+    [Tooltip("Half-width of the interior lines in metres, including a small contact tolerance.")]
+    [SerializeField, Min(0f)] private float insideLineTolerance = 0.05f;
+    [Tooltip("Extra distance outside the outer edge that still counts as in, in metres.")]
+    [SerializeField, Min(0f)] private float perimeterTolerance = 0.0625f;
 
     [Header("Square Ball Colors")]
     [Tooltip("Fallback colors ordered by the scene's Square 1 through Square 4 IDs.")]
@@ -71,12 +75,42 @@ public sealed class FoursquareCourt : MonoBehaviour
 
         bool isEast = localPosition.x >= center.x;
         bool isNorth = localPosition.z >= center.z;
-        // The scene lays out Square 1 northwest, 2 northeast, 3 southeast, and 4 southwest.
+        // King is northwest, Queen northeast, Jack southwest, and Peasant southeast.
         squareIndex = isEast
-            ? (isNorth ? 1 : 2)
-            : (isNorth ? 0 : 3);
+            ? (isNorth ? 2 : 0)
+            : (isNorth ? 3 : 1);
         return true;
     }
+
+    public bool TryClassifyLanding(Vector3 worldPosition, out int squareIndex, out bool insideLine)
+    {
+        squareIndex = -1;
+        insideLine = false;
+        if (courtBounds == null)
+        {
+            Debug.LogError("FoursquareCourt requires a court bounds BoxCollider.", this);
+            return false;
+        }
+
+        Vector3 local = courtBounds.transform.InverseTransformPoint(worldPosition) - courtBounds.center;
+        Vector3 scale = courtBounds.transform.lossyScale;
+        float x = local.x * Mathf.Abs(scale.x);
+        float z = local.z * Mathf.Abs(scale.z);
+        float halfX = courtBounds.size.x * Mathf.Abs(scale.x) * 0.5f;
+        float halfZ = courtBounds.size.z * Mathf.Abs(scale.z) * 0.5f;
+        if (Mathf.Abs(x) > halfX + perimeterTolerance || Mathf.Abs(z) > halfZ + perimeterTolerance)
+            return false;
+
+        insideLine = Mathf.Abs(x) <= insideLineTolerance || Mathf.Abs(z) <= insideLineTolerance;
+        bool east = local.x >= 0f;
+        bool north = local.z >= 0f;
+        squareIndex = east ? (north ? 2 : 0) : (north ? 3 : 1);
+        return true;
+    }
+
+    public float FloorHeight => courtBounds != null
+        ? courtBounds.bounds.center.y
+        : transform.position.y;
 
     public static SquareRole GetRoleForSquare(int squareIndex)
     {
