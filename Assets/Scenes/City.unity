@@ -138160,7 +138160,6 @@ MonoBehaviour:
   handHitRadius: 0.32
   minimumHandSpeed: 0.45
   minimumHandApproachSpeed: 0.2
-  hitCooldown: 0.25
 --- !u!114 &1443982761
 MonoBehaviour:
   m_ObjectHideFlags: 0

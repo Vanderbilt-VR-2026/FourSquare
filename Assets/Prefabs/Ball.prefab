@@ -324,7 +324,6 @@ MonoBehaviour:
   handHitRadius: 0.32
   minimumHandSpeed: 0.45
   minimumHandApproachSpeed: 0.2
-  hitCooldown: 0.25
 --- !u!82 &8252802612926192540
 AudioSource:
   m_ObjectHideFlags: 0

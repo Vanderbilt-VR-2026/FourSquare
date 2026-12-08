@@ -23,6 +23,7 @@ public struct NetworkMatchStats : INetworkStruct
 /// </summary>
 [RequireComponent(typeof(NetworkObject))]
 [RequireComponent(typeof(Rigidbody))]
+[DefaultExecutionOrder(10000)]
 public class NetworkBallController : NetworkBehaviour
 {
     public static NetworkBallController Instance { get; private set; }
@@ -166,12 +167,15 @@ public class NetworkBallController : NetworkBehaviour
     [SerializeField, Min(0f)] private float minimumHandSpeed = 0.45f;
     [Tooltip("Minimum part of the hand velocity that must be moving toward the ball.")]
     [SerializeField, Min(0f)] private float minimumHandApproachSpeed = 0.2f;
-    [SerializeField, Min(0f)] private float hitCooldown = 0.25f;
-
-    private readonly Dictionary<BallHandMarker, float> lastHitTimes =
+    private const float HandHitCooldown = 0.1f;
+    private readonly Dictionary<BallHandMarker, int> handHitFrames =
+        new Dictionary<BallHandMarker, int>();
+    private readonly Dictionary<BallHandMarker, float> lastHandHitTimes =
         new Dictionary<BallHandMarker, float>();
-    private readonly Dictionary<SquareRole, float> lastAuthoritativeHitTimes =
-        new Dictionary<SquareRole, float>();
+    private readonly Dictionary<(PlayerRef, BallHandSide), float> lastRemoteHandHitTimes =
+        new Dictionary<(PlayerRef, BallHandSide), float>();
+    private readonly Dictionary<SquareRole, int> authoritativeHitFrames =
+        new Dictionary<SquareRole, int>();
     private readonly HashSet<BallHandMarker> handsWithTriangleHitEffect =
         new HashSet<BallHandMarker>();
     private PlayerRef pendingHitterPlayer = PlayerRef.None;
@@ -428,6 +432,11 @@ public class NetworkBallController : NetworkBehaviour
     {
         if (Instance == this)
             Instance = null;
+        handHitFrames.Clear();
+        lastHandHitTimes.Clear();
+        lastRemoteHandHitTimes.Clear();
+        authoritativeHitFrames.Clear();
+        hasSweepPosition = false;
         handsWithTriangleHitEffect.Clear();
         if (hitTriangleVisual != null)
             hitTriangleVisual.SetActive(false);
@@ -1151,14 +1160,28 @@ public class NetworkBallController : NetworkBehaviour
         Vector3 position = transform.position;
         if (hasSweepPosition && handHitZone != null)
         {
-            float radius = handHitZone.bounds.extents.x;
+            Vector3 scale = handHitZone.transform.lossyScale;
+            float radius = handHitZone.radius * Mathf.Max(
+                Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
             foreach (BallHandMarker hand in BallHandMarker.ActiveHands)
             {
-                if (hand == null || !hand.CanDetectHits || hand.HitCollider == null)
+                if (hand == null)
                     continue;
+                if (!hand.CanDetectHits || hand.HitCollider == null)
+                {
+                    handHitFrames.Remove(hand);
+                    continue;
+                }
                 BallPhysicsTuning.IgnorePhysicalHandCollision(physicalCollider, hand.HitCollider);
-                if (hand.IntersectsSweep(previousSweepPosition, position, radius,
-                        out Vector3 handContact, out Vector3 ballContact))
+                bool intersects = hand.IntersectsSweep(previousSweepPosition, position, radius,
+                    out Vector3 handContact, out Vector3 ballContact);
+                float contactRadius = radius + hand.HitRadius;
+                // Rearm only after the previous sample was clear, not during the exit sweep.
+                if (handHitFrames.TryGetValue(hand, out int hitFrame) &&
+                    hitFrame != Time.frameCount &&
+                    (hand.PreviousPosition - previousSweepPosition).sqrMagnitude > contactRadius * contactRadius)
+                    handHitFrames.Remove(hand);
+                if (intersects)
                 {
                     TryHitWithHand(hand.HitCollider, handContact, ballContact, true);
                 }
@@ -1321,6 +1344,10 @@ public class NetworkBallController : NetworkBehaviour
         preServeActive = true;
         previousSweepPosition = spawnPosition;
         hasSweepPosition = false;
+        handHitFrames.Clear();
+        lastHandHitTimes.Clear();
+        lastRemoteHandHitTimes.Clear();
+        authoritativeHitFrames.Clear();
         Physics.SyncTransforms();
         FoursquareGameManager.Instance?.PrepareForServe();
         Debug.Log($"[NetworkBallController] Ball reset to {spawnPosition}.", this);
@@ -1489,17 +1516,16 @@ public class NetworkBallController : NetworkBehaviour
                 return false;
             }
 
-            if (lastAuthoritativeHitTimes.TryGetValue(hitterRole, out float lastHitTime) &&
-                Time.time < lastHitTime + hitCooldown)
+            if (authoritativeHitFrames.TryGetValue(hitterRole, out int hitFrame) &&
+                hitFrame == Time.frameCount)
             {
                 Debug.Log(
-                    $"[NetworkBallController] Ignored duplicate hit from {hitterRole} " +
-                    $"within the {hitCooldown:0.##}s hit cooldown.",
+                    $"[NetworkBallController] Ignored duplicate hit from {hitterRole} in the same frame.",
                     this);
                 return false;
             }
 
-            lastAuthoritativeHitTimes[hitterRole] = Time.time;
+            authoritativeHitFrames[hitterRole] = Time.frameCount;
 
             if (foursquareBall == null)
                 foursquareBall = GetComponent<FoursquareBall>();
@@ -1615,7 +1641,7 @@ public class NetworkBallController : NetworkBehaviour
     private void TryHitWithHand(Collider other, Vector3 handPosition, Vector3 ballPosition, bool swept)
     {
         BallHandMarker hand = other.GetComponentInParent<BallHandMarker>();
-        if (hand == null)
+        if (hand == null || !hand.CanDetectHits)
             return;
 
         FourSquareFusionPlayer handOwner =
@@ -1679,16 +1705,17 @@ public class NetworkBallController : NetworkBehaviour
             ? hand.PlayerRole
             : GetLocalPlayerRole(currentSquare);
 
-        EmitTriangleHitEffectForContact(
-            hand, hitterRole, currentSquare, transform.position, -contactNormal);
-
-        if (lastHitTimes.TryGetValue(hand, out float lastHitTime)
-            && Time.time < lastHitTime + hitCooldown)
+        if (handHitFrames.ContainsKey(hand) ||
+            (lastHandHitTimes.TryGetValue(hand, out float lastHitTime) &&
+             Time.time < lastHitTime + HandHitCooldown))
         {
             return;
         }
 
-        lastHitTimes[hand] = Time.time;
+        handHitFrames[hand] = Time.frameCount;
+        lastHandHitTimes[hand] = Time.time;
+        EmitTriangleHitEffectForContact(
+            hand, hitterRole, currentSquare, transform.position, -contactNormal);
         Debug.Log(
             $"[NetworkBallController] Intentional hand strike detected: role={hitterRole} (handRole={hand.PlayerRole}), " +
             $"speed={handSpeed:F2} m/s, approach={approachSpeed:F2} m/s, square={currentSquare}.",
@@ -1762,6 +1789,15 @@ public class NetworkBallController : NetworkBehaviour
         {
             Debug.LogWarning($"Ignoring physical hit with invalid hand side {hitterHand}.", this);
             return;
+        }
+
+        if (isPhysicalHandStrike)
+        {
+            var handKey = (info.Source, handSide);
+            if (lastRemoteHandHitTimes.TryGetValue(handKey, out float lastHitTime) &&
+                Time.time < lastHitTime + HandHitCooldown)
+                return;
+            lastRemoteHandHitTimes[handKey] = Time.time;
         }
 
         TryLaunchAuthoritative(
@@ -2323,7 +2359,6 @@ public class NetworkBallController : NetworkBehaviour
         handHitRadius = Mathf.Max(0.01f, handHitRadius);
         minimumHandSpeed = Mathf.Max(0f, minimumHandSpeed);
         minimumHandApproachSpeed = Mathf.Max(0f, minimumHandApproachSpeed);
-        hitCooldown = Mathf.Max(0f, hitCooldown);
         preServeNudgeRadius = Mathf.Max(0.1f, preServeNudgeRadius);
         preServeNudgeSpeed = Mathf.Max(0f, preServeNudgeSpeed);
         preServeFloorClearance = Mathf.Max(0f, preServeFloorClearance);

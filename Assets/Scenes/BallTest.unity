@@ -8097,7 +8097,6 @@ MonoBehaviour:
   keyboardHandStrikeKey: 102
   handHitRadius: 0.32
   minimumHandSpeed: 0.45
-  hitCooldown: 0.25
 --- !u!54 &1443982753
 Rigidbody:
   m_ObjectHideFlags: 0
