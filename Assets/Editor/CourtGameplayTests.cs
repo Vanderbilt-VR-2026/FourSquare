@@ -83,6 +83,42 @@ public sealed class CourtGameplayTests
     }
 
     [Test]
+    public void TargetSelectionCanSuppressIndicatorUntilExplicitlyShown()
+    {
+        GameObject courtObject = new GameObject("Test target court");
+        GameObject indicator = new GameObject("Test target indicator");
+        try
+        {
+            BoxCollider bounds = courtObject.AddComponent<BoxCollider>();
+            bounds.size = new Vector3(5f, 0.1f, 5f);
+            CourtTargetManager manager = courtObject.AddComponent<CourtTargetManager>();
+            typeof(CourtTargetManager).GetField("courtBoundsCollider", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(manager, bounds);
+            typeof(CourtTargetManager).GetField("targetIndicatorObject", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(manager, indicator);
+            indicator.SetActive(false);
+            Physics.SyncTransforms();
+
+            bool found = manager.TryGetTarget(3, new Vector3(-1.25f, 1f, 1.25f),
+                Vector3.right, 2f, out var selection, true, 0b1100, showFeedback: false);
+            Assert.That(found, Is.True);
+            Assert.That(indicator.activeSelf, Is.False);
+
+            manager.ShowTargetIndicator(selection.position, selection.targetSquare,
+                selection.column, selection.row, 2f);
+            Assert.That(indicator.activeSelf, Is.True);
+            Assert.That(indicator.transform.position.x, Is.EqualTo(selection.position.x).Within(0.001f));
+            manager.HideTargetIndicator();
+            Assert.That(indicator.activeSelf, Is.False);
+        }
+        finally
+        {
+            Object.DestroyImmediate(indicator);
+            Object.DestroyImmediate(courtObject);
+        }
+    }
+
+    [Test]
     public void BallisticLaunchReachesSelectedTarget()
     {
         Vector3 origin = new Vector3(-1f, 1.2f, 1f);

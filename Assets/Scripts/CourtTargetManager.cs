@@ -102,7 +102,7 @@ public class CourtTargetManager : MonoBehaviour
             CreateVisualGrid();
         }
 
-        if (showTargetIndicator)
+        if (showTargetIndicator && targetIndicatorObject == null)
         {
             CreateTargetIndicator();
         }
@@ -142,14 +142,16 @@ public class CourtTargetManager : MonoBehaviour
     }
 
     public bool TryGetTarget(int sourceSquare, Vector3 strikeOrigin, Vector3 horizontalStrikeDirection,
-        float swingSpeed, out TargetSelection selection, bool guideReturn = false, int targetMask = 15)
+        float swingSpeed, out TargetSelection selection, bool guideReturn = false, int targetMask = 15,
+        bool showFeedback = true)
     {
         selection = default;
         if (!TryGetCourtBounds(out courtBounds))
         {
             selection.isOutOfBounds = true;
             selection.failureReason = "The court has no Renderer or BoxCollider bounds.";
-            UpdateFeedbackText("OUT OF BOUNDS: No court bounds", Color.red);
+            if (showFeedback)
+                UpdateFeedbackText("OUT OF BOUNDS: No court bounds", Color.red);
             return false;
         }
 
@@ -158,11 +160,13 @@ public class CourtTargetManager : MonoBehaviour
             strikeOrigin, horizontalStrikeDirection, swingSpeed, guideReturn, targetMask, out selection);
         if (!found)
         {
-            UpdateFeedbackText("OUT OF BOUNDS: " + selection.failureReason, Color.red);
+            if (showFeedback)
+                UpdateFeedbackText("OUT OF BOUNDS: " + selection.failureReason, Color.red);
             return false;
         }
 
-        ShowTargetIndicator(selection.position, selection.targetSquare, selection.column, selection.row, swingSpeed);
+        if (showFeedback)
+            ShowTargetIndicator(selection.position, selection.targetSquare, selection.column, selection.row, swingSpeed);
         return true;
     }
 
@@ -434,19 +438,33 @@ public class CourtTargetManager : MonoBehaviour
         return new Vector3(x, courtBounds.center.y + targetHeightAboveCourt, z);
     }
 
-    public void ShowTargetIndicator(Vector3 targetPos, int square, int col, int row, float speed)
+    public void ShowTargetIndicator(Vector3 targetPos, int square, int col, int row, float speed,
+        float duration = 3f)
     {
+        if (showTargetIndicator && targetIndicatorObject == null)
+            CreateTargetIndicator();
         if (targetIndicatorObject != null)
         {
             targetIndicatorObject.transform.position = new Vector3(targetPos.x, targetPos.y + 0.015f, targetPos.z);
             targetIndicatorObject.SetActive(true);
-            indicatorHideTime = Time.time + 3.0f;
+            indicatorHideTime = Time.time + duration;
         }
 
         string colName = col == 0 ? "Left" : (col == 1 ? "Mid" : "Right");
         string rowName = row == 0 ? "Shallow" : (row == 1 ? "Mid" : "Deep");
         int humanSquare = square + 1;
         UpdateFeedbackText($"IN BOUNDS: Square {humanSquare} [{colName}, {rowName}]\nSpeed: {speed:0.#} m/s", Color.green);
+    }
+
+    public void HideTargetIndicator()
+    {
+        if (targetIndicatorObject != null)
+            targetIndicatorObject.SetActive(false);
+    }
+
+    public void ShowTargetFailure(string reason)
+    {
+        UpdateFeedbackText("OUT OF BOUNDS: " + reason, Color.red);
     }
 
     private void UpdateFeedbackText(string message, Color color)

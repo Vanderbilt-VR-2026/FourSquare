@@ -32,6 +32,13 @@ public class NetworkBallController : NetworkBehaviour
     [Networked] public int NetworkGamePhase { get; set; }
     [Networked] public Vector3 NetworkServeAnchorPosition { get; set; }
     [Networked] public NetworkBool NetworkPreServeNudgeActive { get; set; }
+    [Networked] private TickTimer NetworkTargetTimer { get; set; }
+    [Networked] private int NetworkTargetRevision { get; set; }
+    [Networked] private Vector3 NetworkTargetPosition { get; set; }
+    [Networked] private int NetworkTargetSquare { get; set; }
+    [Networked] private int NetworkTargetColumn { get; set; }
+    [Networked] private int NetworkTargetRow { get; set; }
+    [Networked] private float NetworkTargetSpeed { get; set; }
     [Networked, Capacity(16)] private NetworkDictionary<PlayerRef, NetworkMatchStats> MatchStats => default;
 
     [Header("Court & Physics References")]
@@ -128,6 +135,17 @@ public class NetworkBallController : NetworkBehaviour
     private float ballVisualImpactElapsed;
     private bool isBallVisualDeforming;
     private bool hasBallVisualRestPose;
+    private Vector3 ballVisualRestPosition;
+    private int displayedTargetRevision = -1;
+    private bool displayedNetworkTarget;
+    private int nextHitRequestId;
+    private int predictedHitRequestId;
+    private bool hitPredictionActive;
+    private bool hitPredictionAccepted;
+    private float hitPredictionStartTime;
+    private float hitPredictionAcceptedTime;
+    private Vector3 hitPredictionOrigin;
+    private Vector3 hitPredictionVelocity;
     private Camera serveZoneViewerCamera;
     private FourSquareFusionPlayer localServeZonePlayer;
     private float nextLocalServeZonePlayerSearchTime;
@@ -197,6 +215,7 @@ public class NetworkBallController : NetworkBehaviour
         public PlayerRef Player;
         public BallHandSide Hand;
         public float Deadline;
+        public int RequestId;
     }
 
     public bool HasGameplayAuthority =>
@@ -403,6 +422,7 @@ public class NetworkBallController : NetworkBehaviour
         }
         if (ballVisual != null)
         {
+            ballVisualRestPosition = ballVisual.localPosition;
             ballVisualRestScale = ballVisual.localScale;
             ballVisualRestRotation = ballVisual.localRotation;
             hasBallVisualRestPose = true;
@@ -442,6 +462,9 @@ public class NetworkBallController : NetworkBehaviour
             hitTriangleVisual.SetActive(false);
         isHitTriangleAnimating = false;
         ResetBallVisualDeform();
+        hitPredictionActive = false;
+        if (ballVisual != null && hasBallVisualRestPose)
+            ballVisual.localPosition = ballVisualRestPosition;
         if (serveZoneVisual != null)
             serveZoneVisual.SetActive(false);
         UpdateServeCollisionState();
@@ -481,6 +504,7 @@ public class NetworkBallController : NetworkBehaviour
     {
         UpdateServeCollisionState();
         UpdateServeZoneIndicator();
+        UpdateNetworkTargetIndicator();
 
         GameStateManager manager = GameStateManager.Instance;
         if (manager == null)
@@ -498,6 +522,47 @@ public class NetworkBallController : NetworkBehaviour
         manager.ApplyNetworkGameState(gameStarted);
         if (!gameStarted)
             FoursquareGameManager.Instance?.ApplyNetworkState((int)FoursquareGameState.WaitingToStart);
+    }
+
+    private void ShowAuthoritativeTarget(CourtTargetManager.TargetSelection selection, float speed)
+    {
+        courtTargetManager.ShowTargetIndicator(
+            selection.position, selection.targetSquare, selection.column, selection.row, speed);
+        if (!IsNetworked)
+            return;
+
+        NetworkTargetPosition = selection.position;
+        NetworkTargetSquare = selection.targetSquare;
+        NetworkTargetColumn = selection.column;
+        NetworkTargetRow = selection.row;
+        NetworkTargetSpeed = speed;
+        NetworkTargetTimer = TickTimer.CreateFromSeconds(Runner, 3f);
+        NetworkTargetRevision++;
+    }
+
+    private void UpdateNetworkTargetIndicator()
+    {
+        if (courtTargetManager == null)
+            courtTargetManager = FindFirstObjectByType<CourtTargetManager>();
+        if (courtTargetManager == null || Runner == null)
+            return;
+
+        float remaining = NetworkTargetTimer.RemainingTime(Runner) ?? 0f;
+        if (remaining <= 0f)
+        {
+            if (displayedNetworkTarget)
+                courtTargetManager.HideTargetIndicator();
+            displayedNetworkTarget = false;
+            return;
+        }
+
+        if (!displayedNetworkTarget || displayedTargetRevision != NetworkTargetRevision)
+        {
+            courtTargetManager.ShowTargetIndicator(NetworkTargetPosition, NetworkTargetSquare,
+                NetworkTargetColumn, NetworkTargetRow, NetworkTargetSpeed, remaining);
+            displayedTargetRevision = NetworkTargetRevision;
+            displayedNetworkTarget = true;
+        }
     }
 
     public void IgnorePlayerBodyCollision(Collider bodyCollider)
@@ -1180,6 +1245,7 @@ public class NetworkBallController : NetworkBehaviour
     private void LateUpdate()
     {
         SweepLocalHands();
+        UpdateHitPrediction();
         UpdateServeZoneIndicator();
         UpdateHitTriangleAnimation();
     }
@@ -1325,6 +1391,8 @@ public class NetworkBallController : NetworkBehaviour
         }
 
         outOfBoundsTimer = 0f;
+        if (pendingReturn.Active && pendingReturn.RequestId != 0 && IsNetworked)
+            RPC_ResolveHitPrediction(pendingReturn.Player, pendingReturn.RequestId, false);
         pendingReturn.Active = false;
         groundSettledTimer = 0f;
         hasGroundContact = false;
@@ -1334,7 +1402,12 @@ public class NetworkBallController : NetworkBehaviour
         localPreServeNudgeActive = false;
         lastPreServeNudgeTime = 0f;
         if (IsNetworked)
+        {
             NetworkPreServeNudgeActive = false;
+            NetworkTargetTimer = default;
+            NetworkTargetRevision++;
+        }
+        courtTargetManager?.HideTargetIndicator();
 
         Vector3 spawnPosition = GetSpawnPosition();
         Quaternion spawnRotation = GetSpawnRotation();
@@ -1435,11 +1508,124 @@ public class NetworkBallController : NetworkBehaviour
         else if (Object != null && Object.IsValid)
         {
             PlayBallHitSound();
+            int requestId = StartHitPrediction(strikeOrigin, strikeDirection, strikeSpeed,
+                launchingSquare, hitterRole, false);
             RPC_RequestHit(
                 strikeOrigin, strikeDirection, strikeSpeed, launchingSquare, (int)hitterRole,
                 isPhysicalHandStrike: false,
-                hitterHand: (int)BallHandSide.Unknown);
+                hitterHand: (int)BallHandSide.Unknown, requestId: requestId);
         }
+    }
+
+    private int StartHitPrediction(Vector3 origin, Vector3 direction, float speed,
+        int launchingSquare, SquareRole role, bool physical)
+    {
+        int requestId = ++nextHitRequestId;
+        if (requestId == 0)
+            requestId = ++nextHitRequestId;
+        hitPredictionActive = false;
+        if (ballVisual == null || !hasBallVisualRestPose)
+            return requestId;
+
+        if (courtTargetManager == null)
+            courtTargetManager = FindFirstObjectByType<CourtTargetManager>();
+        if (courtTargetManager == null)
+        {
+            Debug.LogWarning("Cannot predict ball hit without a CourtTargetManager.", this);
+            return requestId;
+        }
+
+        FoursquareGameManager manager = FoursquareGameManager.Instance;
+        bool rulesActive = AreRulesActive();
+        bool isReturn = rulesActive && manager.CurrentState == FoursquareGameState.Playing;
+        if (rulesActive && !isReturn &&
+            (manager.CurrentState != FoursquareGameState.WaitingToServe ||
+             !physical || role != manager.ServingRole))
+            return requestId;
+
+        if (isReturn)
+            launchingSquare = (int)role - 1;
+        int mask = isReturn ? manager.GetReturnTargetMask() : 15;
+        bool targetFound = courtTargetManager.TryGetTarget(launchingSquare, origin, direction, speed,
+            out CourtTargetManager.TargetSelection selection, isReturn, mask, showFeedback: false);
+        if (isReturn && !targetFound)
+            return requestId;
+
+        Vector3 velocity;
+        if (targetFound)
+        {
+            if (!CourtTargetManager.TryCalculateLaunchVelocity(origin, selection.position, speed,
+                courtTargetManager.MinimumSwingSpeed, courtTargetManager.MaximumSwingSpeed,
+                minimumFlightTime, maximumFlightTime, out velocity,
+                arcApexHeight, gravityScale, flightMultiplier))
+            {
+                Debug.LogWarning("Cannot predict ball hit: ballistic arc calculation failed.", this);
+                return requestId;
+            }
+            if (physical)
+                velocity = BallPhysicsTuning.BlendSwingVelocity(velocity, direction, speed, out _);
+        }
+        else
+        {
+            velocity = CalculateOutOfBoundsVelocity(direction.normalized * speed + Vector3.up * 2f);
+        }
+
+        predictedHitRequestId = requestId;
+        hitPredictionOrigin = ballVisual.parent.TransformPoint(ballVisualRestPosition);
+        hitPredictionVelocity = velocity;
+        hitPredictionStartTime = Time.time;
+        hitPredictionAccepted = false;
+        hitPredictionActive = true;
+        return requestId;
+    }
+
+    [Rpc(RpcSources.StateAuthority, RpcTargets.All)]
+    private void RPC_ResolveHitPrediction(PlayerRef player, int requestId, bool accepted)
+    {
+        if (Runner == null || Runner.LocalPlayer != player ||
+            !hitPredictionActive || predictedHitRequestId != requestId)
+            return;
+
+        if (!accepted)
+        {
+            hitPredictionActive = false;
+            return;
+        }
+
+        hitPredictionAccepted = true;
+        hitPredictionAcceptedTime = Time.time;
+    }
+
+    private void UpdateHitPrediction()
+    {
+        if (ballVisual == null || !hasBallVisualRestPose || HasGameplayAuthority)
+            return;
+
+        if (hitPredictionActive)
+        {
+            float elapsed = Time.time - hitPredictionStartTime;
+            Vector3 predictedPosition = hitPredictionOrigin + hitPredictionVelocity * elapsed +
+                0.5f * Physics.gravity * (gravityScale * flightMultiplier * flightMultiplier) * elapsed * elapsed;
+            Vector3 networkPosition = ballVisual.parent.TransformPoint(ballVisualRestPosition);
+            if (elapsed > 1.5f ||
+                (hitPredictionAccepted &&
+                 (Time.time - hitPredictionAcceptedTime > 0.35f ||
+                  (Time.time - hitPredictionAcceptedTime > 0.05f &&
+                   (predictedPosition - networkPosition).sqrMagnitude < 0.0225f))))
+            {
+                if (!hitPredictionAccepted)
+                    Debug.LogWarning("Ball hit prediction timed out waiting for authority.", this);
+                hitPredictionActive = false;
+            }
+            else
+            {
+                ballVisual.position = predictedPosition;
+                return;
+            }
+        }
+
+        ballVisual.localPosition = Vector3.Lerp(ballVisual.localPosition, ballVisualRestPosition,
+            1f - Mathf.Exp(-20f * Time.deltaTime));
     }
 
     private bool TryLaunchAuthoritative(
@@ -1451,7 +1637,8 @@ public class NetworkBallController : NetworkBehaviour
         bool isPhysicalHandStrike,
         PlayerRef hitterPlayer,
         BallHandSide hitterHand,
-        bool allowReturnDeferral = true)
+        bool allowReturnDeferral = true,
+        int requestId = 0)
     {
         if (courtTargetManager == null)
             courtTargetManager = FindFirstObjectByType<CourtTargetManager>();
@@ -1468,20 +1655,20 @@ public class NetworkBallController : NetworkBehaviour
         if (rulesActive && isPhysicalHandStrike && allowReturnDeferral &&
             gameManager.IsAwaitingBounceFor(hitterRole))
         {
-            if (!pendingReturn.Active)
+            if (pendingReturn.Active)
+                return false;
+            pendingReturn = new PendingReturn
             {
-                pendingReturn = new PendingReturn
-                {
-                    Active = true,
-                    Direction = strikeDirection,
-                    Speed = strikeSpeed,
-                    LaunchingSquare = launchingSquare,
-                    Role = hitterRole,
-                    Player = hitterPlayer,
-                    Hand = hitterHand,
-                    Deadline = Time.time + ReturnOrderingGrace
-                };
-            }
+                Active = true,
+                Direction = strikeDirection,
+                Speed = strikeSpeed,
+                LaunchingSquare = launchingSquare,
+                Role = hitterRole,
+                Player = hitterPlayer,
+                Hand = hitterHand,
+                Deadline = Time.time + ReturnOrderingGrace,
+                RequestId = requestId
+            };
             return true;
         }
 
@@ -1504,7 +1691,10 @@ public class NetworkBallController : NetworkBehaviour
         int targetMask = isReturn ? gameManager.GetReturnTargetMask() : 15;
         CourtTargetManager.TargetSelection selection;
         bool targetFound = courtTargetManager.TryGetTarget(
-            launchingSquare, strikeOrigin, strikeDirection, strikeSpeed, out selection, isReturn, targetMask);
+            launchingSquare, strikeOrigin, strikeDirection, strikeSpeed, out selection, isReturn, targetMask,
+            showFeedback: false);
+        if (!targetFound)
+            courtTargetManager.ShowTargetFailure(selection.failureReason);
         if (isReturn && !targetFound)
         {
             Debug.LogError($"Cannot guide return shot: {selection.failureReason}", this);
@@ -1610,6 +1800,7 @@ public class NetworkBallController : NetworkBehaviour
                 launchVelocity = BallPhysicsTuning.BlendSwingVelocity(
                     launchVelocity, strikeDirection, strikeSpeed, out spin);
             LaunchAt(selection.position, strikeOrigin, strikeSpeed, launchVelocity, spin);
+            ShowAuthoritativeTarget(selection, strikeSpeed);
             PlayBallHitSound();
             Debug.Log($"[NetworkBallController] Launched toward square {selection.targetSquare}, column {selection.column}, row {selection.row}.", this);
             return true;
@@ -1619,7 +1810,7 @@ public class NetworkBallController : NetworkBehaviour
         LaunchOutOfBounds(wildVelocity);
         PlayBallHitSound();
         Debug.LogWarning($"[NetworkBallController] Strike marked Out of Bounds: {selection.failureReason}. Ball flying off with physics.", this);
-        return false;
+        return true;
     }
 
     private void ProcessPendingReturn()
@@ -1629,6 +1820,8 @@ public class NetworkBallController : NetworkBehaviour
         FoursquareGameManager manager = FoursquareGameManager.Instance;
         if (manager == null || manager.CurrentState != FoursquareGameState.Playing)
         {
+            if (pendingReturn.RequestId != 0 && IsNetworked)
+                RPC_ResolveHitPrediction(pendingReturn.Player, pendingReturn.RequestId, false);
             pendingReturn.Active = false;
             return;
         }
@@ -1637,8 +1830,10 @@ public class NetworkBallController : NetworkBehaviour
 
         PendingReturn hit = pendingReturn;
         pendingReturn.Active = false;
-        TryLaunchAuthoritative(transform.position, hit.Direction, hit.Speed, hit.LaunchingSquare,
+        bool launched = TryLaunchAuthoritative(transform.position, hit.Direction, hit.Speed, hit.LaunchingSquare,
             hit.Role, true, hit.Player, hit.Hand, allowReturnDeferral: false);
+        if (hit.RequestId != 0 && IsNetworked)
+            RPC_ResolveHitPrediction(hit.Player, hit.RequestId, launched);
     }
 
     private void OnTriggerEnter(Collider other)
@@ -1771,10 +1966,12 @@ public class NetworkBallController : NetworkBehaviour
         else if (Object != null && Object.IsValid)
         {
             PlayBallHitSound();
+            int requestId = StartHitPrediction(transform.position, strikeDirection, strikeSpeed,
+                currentSquare, hitterRole, true);
             RPC_RequestHit(
                 transform.position, strikeDirection, strikeSpeed, currentSquare, (int)hitterRole,
                 isPhysicalHandStrike: true,
-                hitterHand: (int)hand.HandSide);
+                hitterHand: (int)hand.HandSide, requestId: requestId);
         }
     }
 
@@ -1809,6 +2006,7 @@ public class NetworkBallController : NetworkBehaviour
         int hitterRole,
         bool isPhysicalHandStrike,
         int hitterHand,
+        int requestId,
         RpcInfo info = default)
     {
         if (!HasGameplayAuthority)
@@ -1819,6 +2017,7 @@ public class NetworkBallController : NetworkBehaviour
             !IsPlayerAuthorizedForRole(info.Source, (SquareRole)hitterRole, launchingSquare))
         {
             Debug.LogWarning($"Ignoring ball-hit request with invalid player role {hitterRole}.", this);
+            RPC_ResolveHitPrediction(info.Source, requestId, false);
             return;
         }
 
@@ -1827,6 +2026,7 @@ public class NetworkBallController : NetworkBehaviour
             (handSide != BallHandSide.Left && handSide != BallHandSide.Right))
         {
             Debug.LogWarning($"Ignoring physical hit with invalid hand side {hitterHand}.", this);
+            RPC_ResolveHitPrediction(info.Source, requestId, false);
             return;
         }
 
@@ -1835,13 +2035,19 @@ public class NetworkBallController : NetworkBehaviour
             var handKey = (info.Source, handSide);
             if (lastRemoteHandHitTimes.TryGetValue(handKey, out float lastHitTime) &&
                 Time.time < lastHitTime + HandHitCooldown)
+            {
+                RPC_ResolveHitPrediction(info.Source, requestId, false);
                 return;
+            }
             lastRemoteHandHitTimes[handKey] = Time.time;
         }
 
-        TryLaunchAuthoritative(
+        bool launched = TryLaunchAuthoritative(
             strikeOrigin, strikeDirection, strikeSpeed, launchingSquare, (SquareRole)hitterRole,
-            isPhysicalHandStrike, info.Source, handSide);
+            isPhysicalHandStrike, info.Source, handSide, requestId: requestId);
+        if (!launched || !pendingReturn.Active || pendingReturn.Player != info.Source ||
+            pendingReturn.RequestId != requestId)
+            RPC_ResolveHitPrediction(info.Source, requestId, launched);
     }
 
     public void NotifyOutOfBoundsHaptic(SquareRole responsibleRole)
@@ -2135,33 +2341,33 @@ public class NetworkBallController : NetworkBehaviour
         ballRigidbody.constraints = RigidbodyConstraints.None;
         ballRigidbody.WakeUp();
 
-        Vector3 impulse = strikeVelocity;
-
-        float maxSmashSpeed = courtTargetManager != null ? courtTargetManager.MaximumSwingSpeed : 7.5f;
-        float minTapSpeed = courtTargetManager != null ? courtTargetManager.MinimumSwingSpeed : 0.8f;
-
-        if (impulse.magnitude > maxSmashSpeed)
-        {
-            Vector3 smashDir = impulse.normalized;
-            if (smashDir.y < 0.2f) smashDir.y = 0.3f;
-            ballRigidbody.linearVelocity = smashDir.normalized * (impulse.magnitude * 1.3f);
-        }
-        else if (impulse.magnitude < minTapSpeed)
-        {
-            Vector3 weakDir = impulse.sqrMagnitude > 0.01f ? impulse.normalized : Vector3.forward;
-            ballRigidbody.linearVelocity = weakDir * 0.9f + Vector3.up * 0.7f;
-        }
-        else
-        {
-            Vector3 wildDir = impulse.normalized;
-            if (wildDir.y < 0.3f) wildDir.y = 0.45f;
-            ballRigidbody.linearVelocity = wildDir.normalized * (impulse.magnitude * 1.15f);
-        }
+        ballRigidbody.linearVelocity = CalculateOutOfBoundsVelocity(strikeVelocity);
 
         Debug.Log(
             $"[BallHitDebug] OUT OF BOUNDS HIT | strikeVelocity={strikeVelocity} | " +
             $"ballVelocityBefore={preCollisionVelocity} | ballVelocityAfter={ballRigidbody.linearVelocity} | " +
             $"HasStateAuthority={HasGameplayAuthority} | HasInputAuthority={(Object != null && Object.IsValid && Object.HasInputAuthority)}", this);
+    }
+
+    private Vector3 CalculateOutOfBoundsVelocity(Vector3 impulse)
+    {
+        float maxSmashSpeed = courtTargetManager != null ? courtTargetManager.MaximumSwingSpeed : 7.5f;
+        float minTapSpeed = courtTargetManager != null ? courtTargetManager.MinimumSwingSpeed : 0.8f;
+        if (impulse.magnitude > maxSmashSpeed)
+        {
+            Vector3 smashDir = impulse.normalized;
+            if (smashDir.y < 0.2f) smashDir.y = 0.3f;
+            return smashDir.normalized * (impulse.magnitude * 1.3f);
+        }
+        if (impulse.magnitude < minTapSpeed)
+        {
+            Vector3 weakDir = impulse.sqrMagnitude > 0.01f ? impulse.normalized : Vector3.forward;
+            return weakDir * 0.9f + Vector3.up * 0.7f;
+        }
+
+        Vector3 wildDir = impulse.normalized;
+        if (wildDir.y < 0.3f) wildDir.y = 0.45f;
+        return wildDir.normalized * (impulse.magnitude * 1.15f);
     }
 
     private void LaunchAt(Vector3 target, Vector3 origin, float strikeSpeed, Vector3 launchVelocity,
