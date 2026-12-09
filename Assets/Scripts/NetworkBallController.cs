@@ -1605,7 +1605,11 @@ public class NetworkBallController : NetworkBehaviour
 
         if (targetFound)
         {
-            LaunchAt(selection.position, strikeOrigin, strikeSpeed, launchVelocity);
+            Vector3 spin = Vector3.zero;
+            if (isPhysicalHandStrike)
+                launchVelocity = BallPhysicsTuning.BlendSwingVelocity(
+                    launchVelocity, strikeDirection, strikeSpeed, out spin);
+            LaunchAt(selection.position, strikeOrigin, strikeSpeed, launchVelocity, spin);
             PlayBallHitSound();
             Debug.Log($"[NetworkBallController] Launched toward square {selection.targetSquare}, column {selection.column}, row {selection.row}.", this);
             return true;
@@ -2160,7 +2164,8 @@ public class NetworkBallController : NetworkBehaviour
             $"HasStateAuthority={HasGameplayAuthority} | HasInputAuthority={(Object != null && Object.IsValid && Object.HasInputAuthority)}", this);
     }
 
-    private void LaunchAt(Vector3 target, Vector3 origin, float strikeSpeed, Vector3 launchVelocity)
+    private void LaunchAt(Vector3 target, Vector3 origin, float strikeSpeed, Vector3 launchVelocity,
+        Vector3 spin = default)
     {
         if (ballRigidbody == null)
         {
@@ -2179,7 +2184,7 @@ public class NetworkBallController : NetworkBehaviour
 
         ballRigidbody.WakeUp();
         ballRigidbody.linearVelocity = launchVelocity;
-        ballRigidbody.angularVelocity = Vector3.zero;
+        ballRigidbody.angularVelocity = spin;
 
         Debug.Log(
             $"[BallHitDebug] HAND HIT | handVelocity={strikeSpeed:F2} m/s | " +

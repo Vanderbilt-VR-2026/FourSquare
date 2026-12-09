@@ -18,6 +18,7 @@ public class GameStateManager : MonoBehaviour
     public event Action<SquareRole> OnBallBouncedInSquare;                             // (SquareRole hit)
     public event Action<SquareRole> OnPlayerEliminated;                                // (Eliminated SquareRole)
     public event Action OnGameStarted;
+    public event Action OnSquareOccupancyChanged;
 
     [Header("Runtime State (Ephemerals)")]
     [SerializeField] private GameObject currentBallCarrier;
@@ -586,6 +587,26 @@ public class GameStateManager : MonoBehaviour
         foreach (var player in playerList)
         {
             activePlayers[player.currentRole] = player;
+        }
+        OnSquareOccupancyChanged?.Invoke();
+    }
+
+    public bool IsRoleOccupied(SquareRole role)
+    {
+        return role >= SquareRole.Peasant && role <= SquareRole.King && activePlayers.ContainsKey(role);
+    }
+
+    public int OccupiedSquareCount
+    {
+        get
+        {
+            int count = 0;
+            for (SquareRole role = SquareRole.Peasant; role <= SquareRole.King; role++)
+            {
+                if (activePlayers.ContainsKey(role))
+                    count++;
+            }
+            return count;
         }
     }
 

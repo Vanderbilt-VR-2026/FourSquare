@@ -352,7 +352,7 @@ public class BallTrajectoryController : MonoBehaviour
         if (targetFound)
         {
             // In-bounds hit: launch in parabolic arc scaled to hit speed
-            LaunchAt(selection.position, transform.position, strikeSpeed);
+            LaunchAt(selection.position, transform.position, strikeSpeed, strikeDirection);
             handHitFrames[hand] = Time.frameCount;
             lastHandHitTimes[hand] = Time.time;
             Debug.Log($"[BallTrajectoryController] Guided hit to square {selection.targetSquare}, sub-square ({selection.column}, {selection.row}) at {strikeSpeed:0.#} m/s.", this);
@@ -570,7 +570,8 @@ public class BallTrajectoryController : MonoBehaviour
     /// Launches the ball toward the floor target using a parabolic arc scaled to the swing speed.
     /// Soft hits have a low, gentle arc; hard hits drive faster and deeper.
     /// </summary>
-    private void LaunchAt(Vector3 target, Vector3? originOverride = null, float strikeSpeed = 2.5f)
+    private void LaunchAt(Vector3 target, Vector3? originOverride = null,     float strikeSpeed = 2.5f,
+            Vector3? swingDirection = null)
     {
         if (ballRigidbody == null)
         {
@@ -589,11 +590,16 @@ public class BallTrajectoryController : MonoBehaviour
             return;
         }
 
+        Vector3 spin = Vector3.zero;
+        if (swingDirection.HasValue)
+            launchVelocity = BallPhysicsTuning.BlendSwingVelocity(
+                launchVelocity, swingDirection.Value, strikeSpeed, out spin);
+
         ballRigidbody.isKinematic = false;
         ballRigidbody.constraints = RigidbodyConstraints.None;
         ballRigidbody.WakeUp();
         ballRigidbody.linearVelocity = launchVelocity;
-        ballRigidbody.angularVelocity = Vector3.zero;
+        ballRigidbody.angularVelocity = spin;
 
         Debug.Log($"[BallTrajectoryController] Launch: origin {origin}, target {target}, speed {strikeSpeed:0.#} m/s, vel {launchVelocity}.", this);
     }

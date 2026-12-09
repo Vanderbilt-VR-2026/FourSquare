@@ -2,6 +2,39 @@ using UnityEngine;
 
 public static class BallPhysicsTuning
 {
+    private const float SwingRefSpeedLow = 2f;
+    private const float SwingRefSpeedHigh = 6f;
+    private const float SwingHorizontalScaleMin = 0.97f;
+    private const float SwingHorizontalScaleMax = 1.12f;
+    private const float SwingYawInfluence = 0.3f;
+    private const float SwingMaxYawDegrees = 10f;
+    private const float SwingTopspinPerMps = 0.8f;
+    private const float SwingMaxSpin = 10f;
+
+    // Keeps the guided vertical arc (bounce height) and target, then lets the real swing
+    // nudge horizontal direction/speed and add topspin so harder swings feel punchier.
+    public static Vector3 BlendSwingVelocity(
+        Vector3 guided, Vector3 swingDirection, float swingSpeed, out Vector3 spin)
+    {
+        spin = Vector3.zero;
+        Vector3 guidedHorizontal = Vector3.ProjectOnPlane(guided, Vector3.up);
+        Vector3 swingHorizontal = Vector3.ProjectOnPlane(swingDirection, Vector3.up);
+        if (guidedHorizontal.sqrMagnitude < 0.01f || swingHorizontal.sqrMagnitude < 0.01f)
+            return guided;
+
+        float yaw = Mathf.Clamp(
+            Vector3.SignedAngle(guidedHorizontal, swingHorizontal, Vector3.up) * SwingYawInfluence,
+            -SwingMaxYawDegrees, SwingMaxYawDegrees);
+        float scale = Mathf.Lerp(SwingHorizontalScaleMin, SwingHorizontalScaleMax,
+            Mathf.InverseLerp(SwingRefSpeedLow, SwingRefSpeedHigh, swingSpeed));
+        Vector3 horizontal = Quaternion.AngleAxis(yaw, Vector3.up) * guidedHorizontal * scale;
+
+        spin = Vector3.ClampMagnitude(
+            Vector3.Cross(Vector3.up, swingHorizontal.normalized) * (swingSpeed * SwingTopspinPerMps),
+            SwingMaxSpin);
+        return horizontal + Vector3.up * guided.y;
+    }
+
     public static void ConfigureBallLayer(GameObject ball)
     {
         int ballLayer = LayerMask.NameToLayer("FourSquareBall");
