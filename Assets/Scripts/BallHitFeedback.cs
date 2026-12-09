@@ -15,7 +15,7 @@ public sealed class BallHitFeedback : MonoBehaviour
     private const float CompressionScale = 0.84f;
     private const float PerpendicularScale = 1.12f;
     private const float DeformDuration = 0.15f;
-    private const float HapticDuration = 0.15f;
+    private const float HapticDuration = 0.22f;
     private const float BounceCooldown = 0.12f;
 
     private Transform visual;
@@ -62,7 +62,7 @@ public sealed class BallHitFeedback : MonoBehaviour
         PlayTriangle(ballCenter);
         if (audioSource != null && hitClip != null)
             audioSource.PlayOneShot(hitClip);
-        SendHaptic(side, Mathf.Lerp(0.45f, 1f, Mathf.InverseLerp(0.5f, 6f, hitSpeed)));
+        SendHaptic(side, Mathf.Lerp(0.7f, 1f, Mathf.InverseLerp(0.5f, 6f, hitSpeed)));
     }
 
     public void PlayBounce(float speed)
