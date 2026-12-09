@@ -435,6 +435,7 @@ public class NetworkBallController : NetworkBehaviour
         ResetBallVisualDeform();
         if (serveZoneVisual != null)
             serveZoneVisual.SetActive(false);
+        UpdateServeCollisionState();
     }
 
     private void OnDestroy()
@@ -464,10 +465,12 @@ public class NetworkBallController : NetworkBehaviour
         {
             ResetBall();
         }
+        UpdateServeCollisionState();
     }
 
     public override void Render()
     {
+        UpdateServeCollisionState();
         UpdateServeZoneIndicator();
 
         GameStateManager manager = GameStateManager.Instance;
@@ -813,6 +816,30 @@ public class NetworkBallController : NetworkBehaviour
         material.renderQueue = (int)RenderQueue.Transparent;
     }
 
+    private bool IsWaitingToServeState()
+    {
+        FoursquareGameManager gameManager = FoursquareGameManager.Instance;
+        int managerPhase = gameManager != null ? (int)gameManager.CurrentState : -1;
+        int phase = IsNetworked ? NetworkGamePhase : managerPhase;
+        bool managerWaitingToServe = managerPhase == (int)FoursquareGameState.WaitingToServe;
+        bool networkWaitingToServe = IsNetworked &&
+            phase == (int)FoursquareGameState.WaitingToServe;
+        return IsNetworked
+            ? networkWaitingToServe ||
+              (phase == (int)FoursquareGameState.WaitingToStart && managerWaitingToServe)
+            : managerWaitingToServe;
+    }
+
+    private void UpdateServeCollisionState()
+    {
+        if (physicalCollider == null)
+            return;
+
+        bool shouldEnablePhysicalCollider = !IsWaitingToServeState();
+        if (physicalCollider.enabled != shouldEnablePhysicalCollider)
+            physicalCollider.enabled = shouldEnablePhysicalCollider;
+    }
+
     private void UpdateServeZoneIndicator()
     {
         if (serveZoneVisual == null || serveZoneRenderer == null)
@@ -1091,6 +1118,8 @@ public class NetworkBallController : NetworkBehaviour
 
     private void FixedUpdate()
     {
+        UpdateServeCollisionState();
+
         if (ballRigidbody != null)
         {
             preCollisionVelocity = ballRigidbody.linearVelocity;
@@ -1323,6 +1352,7 @@ public class NetworkBallController : NetworkBehaviour
         hasSweepPosition = false;
         Physics.SyncTransforms();
         FoursquareGameManager.Instance?.PrepareForServe();
+        UpdateServeCollisionState();
         Debug.Log($"[NetworkBallController] Ball reset to {spawnPosition}.", this);
     }
 
@@ -1639,7 +1669,12 @@ public class NetworkBallController : NetworkBehaviour
         if (waitingToServe && hand.PlayerRole == SquareRole.King
             && handSpeed < minimumHandSpeed)
         {
-            RequestPreServeNudge(hand);
+            float serveNudgeRadius = GetBallRadius();
+            if ((hand.transform.position - transform.position).sqrMagnitude <=
+                serveNudgeRadius * serveNudgeRadius)
+            {
+                RequestPreServeNudge(hand);
+            }
             return;
         }
 
@@ -2128,6 +2163,7 @@ public class NetworkBallController : NetworkBehaviour
         SetPreServeNudgeActive(false);
         if (serveZoneVisual != null)
             serveZoneVisual.SetActive(false);
+        UpdateServeCollisionState();
     }
 
     private void OnCollisionEnter(Collision collision)

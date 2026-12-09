@@ -21,10 +21,10 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     [SerializeField] private Transform rightHand;
 
     [Header("Controller Haptics")]
-    [SerializeField, Range(0f, 1f)] private float normalHitHapticAmplitude = 0.7f;
-    [SerializeField, Min(0f)] private float normalHitHapticDuration = 0.15f;
-    [SerializeField, Range(0f, 1f)] private float outHapticAmplitude = 0.9f;
-    [SerializeField, Min(0f)] private float outHapticDuration = 0.25f;
+    [SerializeField, Range(0f, 1f)] private float normalHitHapticAmplitude = 1f;
+    [SerializeField, Min(0f)] private float normalHitHapticDuration = 0.22f;
+    [SerializeField, Range(0f, 1f)] private float outHapticAmplitude = 1f;
+    [SerializeField, Min(0f)] private float outHapticDuration = 0.35f;
 
     [Header("Remote Rig")]
     [SerializeField] private Renderer[] avatarRenderers;
@@ -1392,8 +1392,8 @@ public class FourSquareFusionPlayer : NetworkBehaviour
             return;
         }
 
-        float amplitude = isOutHaptic ? outHapticAmplitude : normalHitHapticAmplitude;
-        float duration = isOutHaptic ? outHapticDuration : normalHitHapticDuration;
+        float amplitude = Mathf.Clamp01(isOutHaptic ? outHapticAmplitude : normalHitHapticAmplitude);
+        float duration = Mathf.Max(0f, isOutHaptic ? outHapticDuration : normalHitHapticDuration);
         if (!device.SendHapticImpulse(0u, amplitude, duration))
             WarnHapticsUnavailable(handSide);
     }
