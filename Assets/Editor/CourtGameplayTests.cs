@@ -83,6 +83,30 @@ public sealed class CourtGameplayTests
     }
 
     [Test]
+    public void BallProxyDoesNotRunRigidbodyInterpolation()
+    {
+        GameObject ball = new GameObject("Test network ball");
+        ball.SetActive(false);
+        try
+        {
+            Rigidbody body = ball.AddComponent<Rigidbody>();
+            body.interpolation = RigidbodyInterpolation.Interpolate;
+            NetworkBallController controller = ball.AddComponent<NetworkBallController>();
+
+            typeof(NetworkBallController).GetMethod("ConfigurePhysicsForAuthority",
+                BindingFlags.Instance | BindingFlags.NonPublic).Invoke(controller, null);
+
+            Assert.That(body.isKinematic, Is.True);
+            Assert.That(body.useGravity, Is.False);
+            Assert.That(body.interpolation, Is.EqualTo(RigidbodyInterpolation.None));
+        }
+        finally
+        {
+            Object.DestroyImmediate(ball);
+        }
+    }
+
+    [Test]
     public void TargetSelectionCanSuppressIndicatorUntilExplicitlyShown()
     {
         GameObject courtObject = new GameObject("Test target court");
