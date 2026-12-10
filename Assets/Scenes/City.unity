@@ -105273,6 +105273,7 @@ MonoBehaviour:
   - {fileID: 1475596680}
   - {fileID: 927862969}
   useFloorMaterialColors: 1
+  unoccupiedColor: {r: 0.22, g: 0.22, b: 0.22, a: 1}
 --- !u!65 &1104708178
 BoxCollider:
   m_ObjectHideFlags: 0
@@ -138160,7 +138161,6 @@ MonoBehaviour:
   handHitRadius: 0.32
   minimumHandSpeed: 0.45
   minimumHandApproachSpeed: 0.2
-  hitCooldown: 0.25
 --- !u!114 &1443982761
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -179766,7 +179766,7 @@ Transform:
   m_GameObject: {fileID: 1919922439}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 10.16, y: 0.06, z: 0.11}
+  m_LocalPosition: {x: 0.52, y: 0.06, z: 51.41}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []

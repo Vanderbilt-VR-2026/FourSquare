@@ -34,7 +34,17 @@ public sealed class FoursquareCourt : MonoBehaviour
     [SerializeField] private Renderer[] squareRenderers = new Renderer[SquareCount];
     [SerializeField] private bool useFloorMaterialColors = true;
 
+    [Header("Unoccupied Square Gray-Out")]
+    [Tooltip("Tint applied to squares with no player while fewer than 4 players are seated.")]
+    [SerializeField] private Color unoccupiedColor = new Color(0.22f, 0.22f, 0.22f, 1f);
+
     public event Action OnBallOutOfBounds;
+
+    private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+    private static readonly int ColorId = Shader.PropertyToID("_Color");
+    private MaterialPropertyBlock grayBlock;
+    private GameStateManager subscribedState;
+    private readonly bool[] squareGrayed = new bool[SquareCount];
 
     private void Awake()
     {
@@ -49,10 +59,61 @@ public sealed class FoursquareCourt : MonoBehaviour
         ResolveReferences();
     }
 
+    private void Update()
+    {
+        // GameStateManager may spawn after the court, so bind lazily once it exists.
+        GameStateManager state = GameStateManager.Instance;
+        if (state == subscribedState)
+            return;
+
+        if (subscribedState != null)
+            subscribedState.OnSquareOccupancyChanged -= RefreshOccupancyColors;
+        subscribedState = state;
+        if (state != null)
+            state.OnSquareOccupancyChanged += RefreshOccupancyColors;
+        RefreshOccupancyColors();
+    }
+
+    private void OnDisable()
+    {
+        if (subscribedState != null)
+            subscribedState.OnSquareOccupancyChanged -= RefreshOccupancyColors;
+        subscribedState = null;
+    }
+
     private void OnDestroy()
     {
         if (Instance == this)
             Instance = null;
+    }
+
+    public void RefreshOccupancyColors()
+    {
+        if (squareRenderers == null)
+            return;
+
+        GameStateManager state = subscribedState;
+        bool grayOutEmpty = state != null && state.OccupiedSquareCount < SquareCount;
+        for (int i = 0; i < SquareCount && i < squareRenderers.Length; i++)
+        {
+            Renderer floorRenderer = squareRenderers[i];
+            bool gray = grayOutEmpty && !state.IsRoleOccupied(GetRoleForSquare(i));
+            if (floorRenderer == null || squareGrayed[i] == gray)
+                continue;
+
+            squareGrayed[i] = gray;
+            if (!gray)
+            {
+                floorRenderer.SetPropertyBlock(null);
+                continue;
+            }
+
+            grayBlock ??= new MaterialPropertyBlock();
+            grayBlock.Clear();
+            grayBlock.SetColor(BaseColorId, unoccupiedColor);
+            grayBlock.SetColor(ColorId, unoccupiedColor);
+            floorRenderer.SetPropertyBlock(grayBlock);
+        }
     }
 
     public bool TryGetSquareIndex(Vector3 worldPosition, out int squareIndex)

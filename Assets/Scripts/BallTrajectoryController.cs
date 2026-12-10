@@ -11,6 +11,7 @@ using UnityEngine.SceneManagement;
 /// the ball flies off freely, and it is marked Out of Bounds.
 /// </summary>
 [RequireComponent(typeof(Rigidbody))]
+[DefaultExecutionOrder(10000)]
 public class BallTrajectoryController : MonoBehaviour
 {
     [SerializeField] private CourtTargetManager courtTargetManager;
@@ -63,9 +64,10 @@ public class BallTrajectoryController : MonoBehaviour
     [Header("Hand Test Input")]
     [SerializeField, Min(0.01f)] private float handHitRadius = 0.32f;
     [SerializeField, Min(0f)] private float minimumHandSpeed = 0.45f;
-    [SerializeField, Min(0f)] private float hitCooldown = 0.25f;
-
-    private readonly Dictionary<BallHandMarker, float> lastHitTimes =
+    private const float HandHitCooldown = 0.1f;
+    private readonly Dictionary<BallHandMarker, int> handHitFrames =
+        new Dictionary<BallHandMarker, int>();
+    private readonly Dictionary<BallHandMarker, float> lastHandHitTimes =
         new Dictionary<BallHandMarker, float>();
 
     private void Awake()
@@ -103,6 +105,13 @@ public class BallTrajectoryController : MonoBehaviour
     private Vector3 previousSweepPosition;
     private bool hasSweepPosition;
 
+    private void OnDisable()
+    {
+        handHitFrames.Clear();
+        lastHandHitTimes.Clear();
+        hasSweepPosition = false;
+    }
+
     private void FixedUpdate()
     {
         if (ballRigidbody != null)
@@ -117,13 +126,27 @@ public class BallTrajectoryController : MonoBehaviour
         Vector3 position = transform.position;
         if (hasSweepPosition)
         {
+            Vector3 scale = transform.lossyScale;
+            float radius = (handHitZone != null ? handHitZone.radius : handHitRadius) *
+                Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
             foreach (BallHandMarker hand in BallHandMarker.ActiveHands)
             {
-                if (hand == null || !hand.CanDetectHits || hand.HitCollider == null)
+                if (hand == null)
                     continue;
+                if (!hand.CanDetectHits || hand.HitCollider == null)
+                {
+                    handHitFrames.Remove(hand);
+                    continue;
+                }
                 BallPhysicsTuning.IgnorePhysicalHandCollision(physicalCollider, hand.HitCollider);
-                float radius = handHitZone != null ? handHitZone.bounds.extents.x : handHitRadius;
-                if (hand.IntersectsSweep(previousSweepPosition, position, radius, out _, out _))
+                bool intersects = hand.IntersectsSweep(previousSweepPosition, position, radius, out _, out _);
+                float contactRadius = radius + hand.HitRadius;
+                // Do not rearm on the sweep that leaves the hit zone.
+                if (handHitFrames.TryGetValue(hand, out int hitFrame) &&
+                    hitFrame != Time.frameCount &&
+                    (hand.PreviousPosition - previousSweepPosition).sqrMagnitude > contactRadius * contactRadius)
+                    handHitFrames.Remove(hand);
+                if (intersects)
                     TryHitWithHand(hand.HitCollider, true);
             }
         }
@@ -198,6 +221,8 @@ public class BallTrajectoryController : MonoBehaviour
         groundSettledTimer = 0f;
         hasGroundContact = false;
         hasSweepPosition = false;
+        handHitFrames.Clear();
+        lastHandHitTimes.Clear();
 
         if (ballRigidbody != null)
         {
@@ -273,13 +298,14 @@ public class BallTrajectoryController : MonoBehaviour
     private void TryHitWithHand(Collider other, bool swept = false)
     {
         BallHandMarker hand = other.GetComponentInParent<BallHandMarker>();
-        if (hand == null)
+        if (hand == null || !hand.CanDetectHits)
         {
             return;
         }
 
-        if (lastHitTimes.TryGetValue(hand, out float lastHitTime)
-            && Time.time < lastHitTime + hitCooldown)
+        if (handHitFrames.ContainsKey(hand) ||
+            (lastHandHitTimes.TryGetValue(hand, out float lastHitTime) &&
+             Time.time < lastHitTime + HandHitCooldown))
         {
             return;
         }
@@ -326,8 +352,9 @@ public class BallTrajectoryController : MonoBehaviour
         if (targetFound)
         {
             // In-bounds hit: launch in parabolic arc scaled to hit speed
-            LaunchAt(selection.position, transform.position, strikeSpeed);
-            lastHitTimes[hand] = Time.time;
+            LaunchAt(selection.position, transform.position, strikeSpeed, strikeDirection);
+            handHitFrames[hand] = Time.frameCount;
+            lastHandHitTimes[hand] = Time.time;
             Debug.Log($"[BallTrajectoryController] Guided hit to square {selection.targetSquare}, sub-square ({selection.column}, {selection.row}) at {strikeSpeed:0.#} m/s.", this);
         }
         else
@@ -543,7 +570,8 @@ public class BallTrajectoryController : MonoBehaviour
     /// Launches the ball toward the floor target using a parabolic arc scaled to the swing speed.
     /// Soft hits have a low, gentle arc; hard hits drive faster and deeper.
     /// </summary>
-    private void LaunchAt(Vector3 target, Vector3? originOverride = null, float strikeSpeed = 2.5f)
+    private void LaunchAt(Vector3 target, Vector3? originOverride = null,     float strikeSpeed = 2.5f,
+            Vector3? swingDirection = null)
     {
         if (ballRigidbody == null)
         {
@@ -562,11 +590,16 @@ public class BallTrajectoryController : MonoBehaviour
             return;
         }
 
+        Vector3 spin = Vector3.zero;
+        if (swingDirection.HasValue)
+            launchVelocity = BallPhysicsTuning.BlendSwingVelocity(
+                launchVelocity, swingDirection.Value, strikeSpeed, out spin);
+
         ballRigidbody.isKinematic = false;
         ballRigidbody.constraints = RigidbodyConstraints.None;
         ballRigidbody.WakeUp();
         ballRigidbody.linearVelocity = launchVelocity;
-        ballRigidbody.angularVelocity = Vector3.zero;
+        ballRigidbody.angularVelocity = spin;
 
         Debug.Log($"[BallTrajectoryController] Launch: origin {origin}, target {target}, speed {strikeSpeed:0.#} m/s, vel {launchVelocity}.", this);
     }
@@ -575,7 +608,6 @@ public class BallTrajectoryController : MonoBehaviour
     {
         handHitRadius = Mathf.Max(0.01f, handHitRadius);
         minimumHandSpeed = Mathf.Max(0f, minimumHandSpeed);
-        hitCooldown = Mathf.Max(0f, hitCooldown);
         arcApexHeight = Mathf.Max(0.1f, arcApexHeight);
         minimumFlightTime = Mathf.Max(0.05f, minimumFlightTime);
         maximumFlightTime = Mathf.Max(minimumFlightTime, maximumFlightTime);

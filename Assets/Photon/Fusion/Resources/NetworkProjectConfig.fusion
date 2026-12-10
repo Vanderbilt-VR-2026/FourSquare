@@ -44,9 +44,9 @@
         }
     },
     "TimeSync": {
-        "StateReceiveBufferSettings": 0,
+        "StateReceiveBufferSettings": 1,
         "MaxLateSnapshots": 5.0,
-        "RedundantSnapshots": 1.0,
+        "RedundantSnapshots": 0.5,
         "StateReceiveBufferDelayAdded": 0,
         "StateReceiveBufferDelayAddedUnit": 0,
         "InputReceiveBufferSettings": 0,

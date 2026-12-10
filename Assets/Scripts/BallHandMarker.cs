@@ -9,6 +9,7 @@ public enum BallHandSide
     Right
 }
 
+[DefaultExecutionOrder(10001)]
 public class BallHandMarker : MonoBehaviour
 {
     private static readonly List<BallHandMarker> activeHands = new List<BallHandMarker>();
@@ -28,7 +29,15 @@ public class BallHandMarker : MonoBehaviour
     public bool CanDetectHits => trackingActive && handCollider != null && handCollider.enabled;
     public Vector3 PreviousPosition { get; private set; }
     public Vector3 SamplePosition { get; private set; }
-    public float HitRadius => handCollider != null ? handCollider.bounds.extents.x : handColliderRadius;
+    public float HitRadius
+    {
+        get
+        {
+            Vector3 scale = transform.lossyScale;
+            float maxScale = Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
+            return (handCollider != null ? handCollider.radius : handColliderRadius) * maxScale;
+        }
+    }
 
     public void SetHandSide(BallHandSide side)
     {
@@ -37,6 +46,7 @@ public class BallHandMarker : MonoBehaviour
 
     private Vector3 lastUpdatePosition;
     private float lastUpdateTime;
+    private int lastSampleFrame = -1;
     private readonly Vector3[] recentVelocities = new Vector3[4];
     private int velocityIndex;
     private int velocitySampleCount;
@@ -45,6 +55,7 @@ public class BallHandMarker : MonoBehaviour
     private bool visualVisible = false;
     private bool trackingActive = true;
     private bool hasValidVisual;
+    private bool invalidTrackingSample;
 
     public void SetPlayerRole(SquareRole role)
     {
@@ -95,6 +106,7 @@ public class BallHandMarker : MonoBehaviour
     public bool IntersectsSweep(Vector3 ballFrom, Vector3 ballTo, float ballRadius,
         out Vector3 handContact, out Vector3 ballContact)
     {
+        SampleTracking();
         Vector3 relativeStart = PreviousPosition - ballFrom;
         Vector3 relativeDelta = (SamplePosition - PreviousPosition) - (ballTo - ballFrom);
         float denominator = relativeDelta.sqrMagnitude;
@@ -242,8 +254,17 @@ public class BallHandMarker : MonoBehaviour
         }
     }
 
-    private void Update()
+    private void LateUpdate()
     {
+        SampleTracking();
+    }
+
+    private void SampleTracking()
+    {
+        if (lastSampleFrame == Time.frameCount)
+            return;
+        lastSampleFrame = Time.frameCount;
+
         float dt = Time.time - lastUpdateTime;
         if (dt <= 0.0001f)
             return;
@@ -254,6 +275,16 @@ public class BallHandMarker : MonoBehaviour
         lastUpdatePosition = transform.position;
         lastUpdateTime = Time.time;
 
+        if (!BallPhysicsTuning.IsFinite(instantVelocity) || float.IsNaN(maximumTrackingSpeed) ||
+            float.IsInfinity(maximumTrackingSpeed) || maximumTrackingSpeed <= 0f)
+        {
+            if (!invalidTrackingSample)
+                Debug.LogWarning("Discarding invalid hand tracking velocity or speed limit.", this);
+            invalidTrackingSample = true;
+            ResetVelocityHistory();
+            return;
+        }
+        invalidTrackingSample = false;
         if (dt > 0.1f || instantVelocity.magnitude > maximumTrackingSpeed * 2f)
         {
             ResetVelocityHistory();
@@ -282,5 +313,6 @@ public class BallHandMarker : MonoBehaviour
         lastUpdatePosition = transform.position;
         lastUpdateTime = Time.time;
         PreviousPosition = SamplePosition = transform.position;
+        lastSampleFrame = Time.frameCount;
     }
 }
