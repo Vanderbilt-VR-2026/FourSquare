@@ -41,6 +41,13 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     [SerializeField] private bool logIkDiagnostics;
     [SerializeField] private float ikDiagnosticInterval = 0.25f;
 
+    [Header("Avatar Hand Position Offsets")]
+    [Tooltip("Local position offset applied to the avatar's left hand target relative to the XR controller pose.")]
+    [SerializeField] private Vector3 leftHandPositionOffset = new Vector3(0f, 0f, -0.04f);
+
+    [Tooltip("Local position offset applied to the avatar's right hand target relative to the XR controller pose.")]
+    [SerializeField] private Vector3 rightHandPositionOffset = new Vector3(0f, 0f, -0.04f);
+
     [Header("Avatar Hand Rotation Offsets")]
     [Tooltip("Local rotation offset applied to the avatar's left hand target relative to the XR controller rotation.")]
     [SerializeField] private Vector3 leftHandRotationOffset = new Vector3(90f, 0f, 0f);
@@ -1119,9 +1126,10 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         }
         else if (leftHand != null)
         {
-            WriteLocalPose(leftHand, out Vector3 position, out Quaternion rotation);
-            NetworkLeftHandPosition = position;
-            NetworkLeftHandRotation = rotation * Quaternion.Euler(leftHandRotationOffset);
+            Vector3 worldPosition = leftHand.TransformPoint(leftHandPositionOffset);
+            NetworkLeftHandPosition = transform.InverseTransformPoint(worldPosition);
+            NetworkLeftHandRotation =
+                Quaternion.Inverse(transform.rotation) * leftHand.rotation * Quaternion.Euler(leftHandRotationOffset);
         }
 
         if (ikRightHandTarget != null)
@@ -1131,9 +1139,10 @@ public class FourSquareFusionPlayer : NetworkBehaviour
         }
         else if (rightHand != null)
         {
-            WriteLocalPose(rightHand, out Vector3 position, out Quaternion rotation);
-            NetworkRightHandPosition = position;
-            NetworkRightHandRotation = rotation * Quaternion.Euler(rightHandRotationOffset);
+            Vector3 worldPosition = rightHand.TransformPoint(rightHandPositionOffset);
+            NetworkRightHandPosition = transform.InverseTransformPoint(worldPosition);
+            NetworkRightHandRotation =
+                Quaternion.Inverse(transform.rotation) * rightHand.rotation * Quaternion.Euler(rightHandRotationOffset);
         }
     }
 
@@ -1204,14 +1213,16 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     {
         if (leftHand != null && ikLeftHandTarget != null)
         {
+            Vector3 leftPosition = leftHand.TransformPoint(leftHandPositionOffset);
             Quaternion leftRotation = leftHand.rotation * Quaternion.Euler(leftHandRotationOffset);
-            ikLeftHandTarget.SetPositionAndRotation(leftHand.position, leftRotation);
+            ikLeftHandTarget.SetPositionAndRotation(leftPosition, leftRotation);
         }
 
         if (rightHand != null && ikRightHandTarget != null)
         {
+            Vector3 rightPosition = rightHand.TransformPoint(rightHandPositionOffset);
             Quaternion rightRotation = rightHand.rotation * Quaternion.Euler(rightHandRotationOffset);
-            ikRightHandTarget.SetPositionAndRotation(rightHand.position, rightRotation);
+            ikRightHandTarget.SetPositionAndRotation(rightPosition, rightRotation);
         }
     }
 
