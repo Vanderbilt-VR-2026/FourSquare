@@ -3,6 +3,7 @@ using UnityEngine;
 
 [DisallowMultipleComponent]
 [RequireComponent(typeof(Rigidbody))]
+[DefaultExecutionOrder(10001)]
 public sealed class FoursquareBall : MonoBehaviour
 {
     [Header("Gameplay References")]
@@ -42,8 +43,9 @@ public sealed class FoursquareBall : MonoBehaviour
 
     private void LateUpdate()
     {
+        Vector3 visualPosition = networkBall != null ? networkBall.VisualPosition : transform.position;
         if (court != null &&
-            court.TryGetSquareIndex(transform.position, out int squareIndex))
+            court.TryGetSquareIndex(visualPosition, out int squareIndex))
         {
             SetSquareColor(squareIndex);
         }

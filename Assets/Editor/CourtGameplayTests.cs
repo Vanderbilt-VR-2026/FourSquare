@@ -1,6 +1,7 @@
 #if UNITY_EDITOR && UNITY_INCLUDE_TESTS
 using NUnit.Framework;
 using System.Reflection;
+using PlayerRef = Fusion.PlayerRef;
 using Unity.XR.CoreUtils;
 using UnityEngine;
 
@@ -56,12 +57,202 @@ public sealed class CourtGameplayTests
             root.transform.position = new Vector3(10f, 0f, 0f);
 
             typeof(NetworkBallController).GetMethod("BeginVisualReconciliation", flags).Invoke(controller, null);
-            typeof(NetworkBallController).GetMethod("UpdateVisualPrediction", flags).Invoke(controller, null);
 
             Assert.That(visual.transform.position.x, Is.EqualTo(2f).Within(0.01f));
-            typeof(NetworkBallController).GetField("reconciliationStartedAt", flags)
-                .SetValue(controller, Time.unscaledTime - 1f);
-            typeof(NetworkBallController).GetMethod("UpdateVisualPrediction", flags).Invoke(controller, null);
+        }
+        finally
+        {
+            Object.DestroyImmediate(root);
+        }
+    }
+
+    [Test]
+    public void ReconciliationDoesNotReverseAnAheadVisualOrOvershootAStationaryBall()
+    {
+        const float deltaTime = 0.02f;
+        Vector3 visual = Vector3.right * 2f;
+        Vector3 previousAuthority = Vector3.zero;
+        for (int i = 0; i < 50; i++)
+        {
+            Vector3 authority = previousAuthority + Vector3.right * 0.1f;
+            Vector3 next = BallPhysicsTuning.ReconcileVisualPosition(visual, previousAuthority, authority, deltaTime);
+            Assert.That(next.x, Is.GreaterThanOrEqualTo(visual.x));
+            Assert.That(next.x, Is.GreaterThanOrEqualTo(authority.x - 0.001f));
+            visual = next;
+            previousAuthority = authority;
+        }
+
+        visual = previousAuthority + Vector3.right;
+        for (int i = 0; i < 500; i++)
+        {
+            Vector3 next = BallPhysicsTuning.ReconcileVisualPosition(
+                visual, previousAuthority, previousAuthority, deltaTime);
+            Assert.That(next.x, Is.InRange(previousAuthority.x, visual.x));
+            Assert.That(visual.x - next.x, Is.LessThanOrEqualTo(0.5f * deltaTime + 0.0001f));
+            visual = next;
+        }
+        Assert.That(Vector3.Distance(visual, previousAuthority), Is.LessThan(0.002f));
+    }
+
+    [Test]
+    public void ReconciliationTracksFastAuthorityWithoutCappingItsMovement()
+    {
+        const float deltaTime = 0.02f;
+        Vector3 visual = Vector3.right;
+        Vector3 authority = Vector3.right * 0.4f;
+        Vector3 next = BallPhysicsTuning.ReconcileVisualPosition(visual, Vector3.zero, authority, deltaTime);
+        Assert.That(next.x, Is.GreaterThan(visual.x + 12f * deltaTime));
+        Assert.That(visual.x + authority.x - next.x, Is.LessThanOrEqualTo(2f * deltaTime + 0.0001f));
+    }
+
+    [Test]
+    public void BounceCorrectionConvergesFasterWithoutOvershooting()
+    {
+        const float deltaTime = 0.02f;
+        Vector3 visual = Vector3.right;
+        Vector3 normal = BallPhysicsTuning.ReconcileVisualPosition(visual, Vector3.zero, Vector3.zero, deltaTime);
+        Vector3 bounce = BallPhysicsTuning.ReconcileVisualPosition(visual, Vector3.zero, Vector3.zero, deltaTime, true);
+        Assert.That(bounce.x, Is.InRange(0f, normal.x));
+        Assert.That(visual.x - bounce.x, Is.LessThanOrEqualTo(6f * deltaTime + 0.0001f));
+    }
+
+    [Test]
+    public void BounceCorrectionDoesNotContinueDownwardAfterAuthorityRises()
+    {
+        Vector3 visual = Vector3.up;
+        Vector3 next = BallPhysicsTuning.ReconcileVisualPosition(visual, Vector3.zero,
+            Vector3.up * 0.01f, 0.02f, true);
+        Assert.That(next.y, Is.GreaterThanOrEqualTo(visual.y));
+    }
+
+    [Test]
+    public void RejectedHitClearsOnlyItsCooldownAndRetainsContactLatch()
+    {
+        GameObject root = new GameObject("Test network ball");
+        root.SetActive(false);
+        GameObject handObject = new GameObject("Test hand");
+        handObject.SetActive(false);
+        GameObject visual = new GameObject("BallVisual");
+        visual.transform.SetParent(root.transform, false);
+        try
+        {
+            NetworkBallController controller = root.AddComponent<NetworkBallController>();
+            BallHandMarker hand = handObject.AddComponent<BallHandMarker>();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            System.Type type = typeof(NetworkBallController);
+            type.GetField("ballVisual", flags).SetValue(controller, visual.transform);
+            type.GetField("hasBallVisualRestPose", flags).SetValue(controller, true);
+            type.GetField("ballVisualRestScale", flags).SetValue(controller, Vector3.one);
+            type.GetField("ballVisualRestRotation", flags).SetValue(controller, Quaternion.identity);
+            type.GetField("localFeedbackSequence", flags).SetValue(controller, 2);
+            visual.transform.localScale = Vector3.one * 0.8f;
+            var pending = (System.Collections.IDictionary)type.GetField("pendingLocalHandHits", flags).GetValue(controller);
+            var cooldowns = (System.Collections.IDictionary)type.GetField("lastHandHitTimes", flags).GetValue(controller);
+            var latches = (System.Collections.IDictionary)type.GetField("handHitFrames", flags).GetValue(controller);
+            System.Type pendingType = type.GetNestedType("PendingLocalHandHit", BindingFlags.NonPublic);
+            object hit = System.Activator.CreateInstance(pendingType);
+            pendingType.GetField("Sequence").SetValue(hit, 2);
+            pending[hand] = hit;
+            cooldowns[hand] = 1f;
+            latches[hand] = 1;
+            MethodInfo resolve = type.GetMethod("ResolveLocalHandHit", flags);
+
+            resolve.Invoke(controller, new object[] { 1, false });
+            Assert.That(pending.Contains(hand), Is.True);
+            Assert.That(cooldowns.Contains(hand), Is.True);
+            resolve.Invoke(controller, new object[] { 2, false });
+            Assert.That(pending.Contains(hand), Is.False);
+            Assert.That(cooldowns.Contains(hand), Is.False);
+            Assert.That(latches.Contains(hand), Is.True);
+            Assert.That(visual.transform.localScale, Is.EqualTo(Vector3.one));
+
+            pendingType.GetField("Sequence").SetValue(hit, 3);
+            pendingType.GetField("Deadline").SetValue(hit, Time.unscaledTime - 1f);
+            pending[hand] = hit;
+            cooldowns[hand] = 2f;
+            type.GetMethod("ExpireLocalHandHits", flags).Invoke(controller, null);
+            Assert.That(pending.Contains(hand), Is.False);
+            Assert.That(cooldowns.Contains(hand), Is.False);
+            Assert.That(latches.Contains(hand), Is.True);
+        }
+        finally
+        {
+            Object.DestroyImmediate(handObject);
+            Object.DestroyImmediate(root);
+        }
+    }
+
+    [Test]
+    public void BallColorTracksPredictedVisualSquare()
+    {
+        GameObject courtObject = new GameObject("Test court");
+        courtObject.SetActive(false);
+        GameObject ballObject = new GameObject("Test network ball");
+        ballObject.SetActive(false);
+        GameObject visual = new GameObject("BallVisual");
+        visual.transform.SetParent(ballObject.transform, false);
+        try
+        {
+            BoxCollider bounds = courtObject.AddComponent<BoxCollider>();
+            bounds.size = new Vector3(6f, 1f, 6f);
+            FoursquareCourt court = courtObject.AddComponent<FoursquareCourt>();
+            NetworkBallController controller = ballObject.AddComponent<NetworkBallController>();
+            FoursquareBall ball = ballObject.AddComponent<FoursquareBall>();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(FoursquareCourt).GetField("courtBounds", flags).SetValue(court, bounds);
+            typeof(NetworkBallController).GetField("ballVisual", flags).SetValue(controller, visual.transform);
+            typeof(FoursquareBall).GetField("court", flags).SetValue(ball, court);
+            typeof(FoursquareBall).GetField("networkBall", flags).SetValue(ball, controller);
+            ballObject.transform.position = new Vector3(-1f, 1f, -1f);
+            visual.transform.position = new Vector3(1f, 1f, 1f);
+
+            typeof(FoursquareBall).GetMethod("LateUpdate", flags).Invoke(ball, null);
+            Assert.That(typeof(FoursquareBall).GetField("currentSquareIndex", flags).GetValue(ball), Is.EqualTo(2));
+        }
+        finally
+        {
+            Object.DestroyImmediate(ballObject);
+            Object.DestroyImmediate(courtObject);
+        }
+    }
+
+    [Test]
+    public void NewerOtherPlayerHitSupersedesPredictionAndTransitionSnaps()
+    {
+        GameObject root = new GameObject("Test network ball");
+        root.SetActive(false);
+        GameObject visual = new GameObject("BallVisual");
+        visual.transform.SetParent(root.transform, false);
+        try
+        {
+            NetworkBallController controller = root.AddComponent<NetworkBallController>();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            System.Type type = typeof(NetworkBallController);
+            type.GetField("ballVisual", flags).SetValue(controller, visual.transform);
+            type.GetField("hasRenderedEventState", flags).SetValue(controller, true);
+            type.GetField("hasPredictionHitRevision", flags).SetValue(controller, true);
+            type.GetField("predictionHitRevision", flags).SetValue(controller, 10);
+            type.GetField("predictedHitSequence", flags).SetValue(controller, 100);
+            type.GetField("predictingVisual", flags).SetValue(controller, true);
+            type.GetField("independentVisualPosition", flags).SetValue(controller, Vector3.right);
+            MethodInfo process = type.GetMethod("ProcessRenderedBallEvents", flags);
+            PlayerRef local = PlayerRef.FromIndex(0);
+            PlayerRef other = PlayerRef.FromIndex(1);
+
+            process.Invoke(controller, new object[] { 10, other, 1, local, 0, 0 });
+            Assert.That(type.GetField("predictingVisual", flags).GetValue(controller), Is.EqualTo(true));
+            process.Invoke(controller, new object[] { 11, local, 100, local, 0, 0 });
+            Assert.That(type.GetField("predictingVisual", flags).GetValue(controller), Is.EqualTo(true));
+            process.Invoke(controller, new object[] { 12, other, 1, local, 0, 0 });
+            Assert.That(type.GetField("predictingVisual", flags).GetValue(controller), Is.EqualTo(false));
+            Assert.That(type.GetField("reconcilingVisual", flags).GetValue(controller), Is.EqualTo(true));
+
+            visual.transform.localPosition = Vector3.right;
+            process.Invoke(controller, new object[] { 12, other, 1, local, 0, 1 });
+            Assert.That(type.GetField("reconcilingVisual", flags).GetValue(controller), Is.EqualTo(true));
+            Assert.That(visual.transform.localPosition, Is.EqualTo(Vector3.right));
+            process.Invoke(controller, new object[] { 12, other, 1, local, 1, 0 });
+            Assert.That(type.GetField("reconcilingVisual", flags).GetValue(controller), Is.EqualTo(false));
             Assert.That(visual.transform.localPosition, Is.EqualTo(Vector3.zero));
         }
         finally

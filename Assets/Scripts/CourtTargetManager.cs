@@ -490,11 +490,13 @@ public class CourtTargetManager : MonoBehaviour
         UpdateFeedbackText($"IN BOUNDS: Square {humanSquare} [{colName}, {rowName}]\nSpeed: {speed:0.#} m/s", Color.green);
     }
 
-    public void HideTargetIndicator()
+    public void HideTargetIndicator(bool clearFeedback = false)
     {
         indicatorMoveDuration = 0f;
         if (targetIndicatorObject != null)
             targetIndicatorObject.SetActive(false);
+        if (clearFeedback)
+            UpdateFeedbackText(string.Empty, Color.white);
     }
 
     public void ShowTargetFailure(string reason)

@@ -11,6 +11,38 @@ public static class BallPhysicsTuning
     private const float SwingTopspinPerMps = 0.8f;
     private const float SwingMaxSpin = 10f;
 
+    public static Vector3 ReconcileVisualPosition(Vector3 visualPosition, Vector3 previousAuthorityPosition,
+        Vector3 authorityPosition, float deltaTime, bool afterBounce = false)
+    {
+        if (deltaTime <= 0f)
+            return visualPosition;
+
+        float dampingTime = afterBounce ? 0.1f : 0.35f;
+        float minCorrectionSpeed = afterBounce ? 2f : 0.5f;
+        float maxCorrectionSpeed = afterBounce ? 6f : 2f;
+        Vector3 authorityDelta = authorityPosition - previousAuthorityPosition;
+        Vector3 offset = visualPosition - previousAuthorityPosition;
+        float correctionSpeed = Mathf.Clamp(authorityDelta.magnitude / deltaTime * 0.5f,
+            minCorrectionSpeed, maxCorrectionSpeed);
+        float damping = 1f - Mathf.Exp(-deltaTime / dampingTime);
+        float maxCorrection = correctionSpeed * deltaTime;
+        Vector3 correction = -offset * damping;
+        if (afterBounce)
+        {
+            float verticalCorrection = Mathf.Clamp(correction.y, -maxCorrection, maxCorrection);
+            float horizontalLimit = Mathf.Sqrt(Mathf.Max(0f,
+                maxCorrection * maxCorrection - verticalCorrection * verticalCorrection));
+            Vector3 horizontalCorrection = Vector3.ClampMagnitude(
+                new Vector3(correction.x, 0f, correction.z), horizontalLimit);
+            correction = horizontalCorrection + Vector3.up * verticalCorrection;
+        }
+        else
+            correction = Vector3.ClampMagnitude(correction, maxCorrection);
+        if (afterBounce && authorityDelta.y > 0f)
+            correction.y = Mathf.Max(correction.y, -authorityDelta.y);
+        return visualPosition + authorityDelta + correction;
+    }
+
     public static bool TryCalculateGuidedHit(
         Vector3 origin, Vector3 target, Vector3 strikeDirection, float strikeSpeed,
         float minSpeed, float maxSpeed, float minFlightTime, float maxFlightTime,
