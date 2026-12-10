@@ -6,6 +6,101 @@ using UnityEngine;
 
 public sealed class CourtGameplayTests
 {
+    [Test]
+    public void SquareColorsFollowOccupiedRolesAndRestoreExistingPropertyBlocks()
+    {
+        GameObject root = new GameObject("Test court occupancy");
+        root.SetActive(false);
+        const BindingFlags instanceFlags = BindingFlags.Instance | BindingFlags.NonPublic;
+        FieldInfo singleton = typeof(GameStateManager).GetField("<Instance>k__BackingField",
+            BindingFlags.Static | BindingFlags.NonPublic);
+        object previousSingleton = singleton.GetValue(null);
+        FoursquareCourt court = null;
+        try
+        {
+            GameStateManager state = root.AddComponent<GameStateManager>();
+            singleton.SetValue(null, state);
+            court = root.AddComponent<FoursquareCourt>();
+            Renderer[] renderers = new Renderer[4];
+            for (int i = 0; i < renderers.Length; i++)
+            {
+                GameObject square = new GameObject("Square " + (i + 1));
+                square.transform.SetParent(root.transform, false);
+                renderers[i] = square.AddComponent<MeshRenderer>();
+            }
+
+            int colorId = Shader.PropertyToID("_BaseColor");
+            int extraId = Shader.PropertyToID("_OccupancyTestValue");
+            MaterialPropertyBlock block = new MaterialPropertyBlock();
+            block.SetColor(colorId, Color.red);
+            block.SetFloat(extraId, 0.75f);
+            renderers[3].SetPropertyBlock(block);
+            typeof(FoursquareCourt).GetField("squareRenderers", instanceFlags).SetValue(court, renderers);
+            typeof(FoursquareCourt).GetMethod("BindOccupancyState", instanceFlags).Invoke(court, null);
+
+            renderers[3].GetPropertyBlock(block);
+            Assert.That(block.GetColor(colorId), Is.EqualTo(new Color(0.22f, 0.22f, 0.22f, 1f)));
+            Assert.That(block.GetFloat(extraId), Is.EqualTo(0.75f));
+
+            Fusion.PlayerRef player = Fusion.PlayerRef.FromIndex(0);
+            state.RegisterPlayer(player.ToString(), SquareRole.King);
+            state.RegisterPlayer("other", SquareRole.King);
+            renderers[3].GetPropertyBlock(block);
+            Assert.That(block.GetColor(colorId), Is.EqualTo(Color.red));
+            Assert.That(block.GetFloat(extraId), Is.EqualTo(0.75f));
+            Assert.That(state.OccupiedSquareMask, Is.EqualTo(0b1000));
+
+            state.RegisterPlayer(player.ToString(), SquareRole.Queen);
+            state.UnregisterNetworkPlayer(player);
+            Assert.That(state.OccupiedSquareMask, Is.EqualTo(0b1000));
+            renderers[3].GetPropertyBlock(block);
+            Assert.That(block.GetColor(colorId), Is.EqualTo(Color.red));
+            renderers[2].GetPropertyBlock(block);
+            Assert.That(block.GetColor(colorId), Is.EqualTo(new Color(0.22f, 0.22f, 0.22f, 1f)));
+
+            state.RegisterPlayer("other", SquareRole.Peasant);
+            Assert.That(state.OccupiedSquareMask, Is.EqualTo(0b0001));
+            renderers[3].GetPropertyBlock(block);
+            Assert.That(block.GetColor(colorId), Is.EqualTo(new Color(0.22f, 0.22f, 0.22f, 1f)));
+            renderers[0].GetPropertyBlock(block);
+            Assert.That(block.isEmpty, Is.True);
+
+            state.ClearNetworkPlayers();
+            Assert.That(state.OccupiedSquareMask, Is.Zero);
+            renderers[0].GetPropertyBlock(block);
+            Assert.That(block.GetColor(colorId), Is.EqualTo(new Color(0.22f, 0.22f, 0.22f, 1f)));
+
+            state.RegisterPlayer("king", SquareRole.King);
+            state.RegisterPlayer("queen", SquareRole.Queen);
+            Assert.That(state.EliminatePlayer(SquareRole.King), Is.True);
+            Assert.That(state.OccupiedSquareMask, Is.EqualTo(0b1100));
+            renderers[3].GetPropertyBlock(block);
+            Assert.That(block.GetColor(colorId), Is.EqualTo(Color.red));
+            renderers[2].GetPropertyBlock(block);
+            Assert.That(block.isEmpty, Is.True);
+
+            state.RegisterPlayer("jack", SquareRole.Jack);
+            state.RegisterPlayer("peasant", SquareRole.Peasant);
+            Assert.That(state.OccupiedSquareMask, Is.EqualTo(0b1111));
+            for (int i = 0; i < 3; i++)
+            {
+                renderers[i].GetPropertyBlock(block);
+                Assert.That(block.isEmpty, Is.True);
+            }
+
+            typeof(FoursquareCourt).GetMethod("OnDisable", instanceFlags).Invoke(court, null);
+            renderers[3].GetPropertyBlock(block);
+            Assert.That(block.GetColor(colorId), Is.EqualTo(Color.red));
+        }
+        finally
+        {
+            if (court != null)
+                typeof(FoursquareCourt).GetMethod("OnDisable", instanceFlags).Invoke(court, null);
+            singleton.SetValue(null, previousSingleton);
+            Object.DestroyImmediate(root);
+        }
+    }
+
     [TestCase(-1f, -1f)]
     [TestCase(-1f, 1f)]
     [TestCase(1f, -1f)]

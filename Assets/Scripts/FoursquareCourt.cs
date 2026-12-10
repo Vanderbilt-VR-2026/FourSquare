@@ -34,7 +34,17 @@ public sealed class FoursquareCourt : MonoBehaviour
     [SerializeField] private Renderer[] squareRenderers = new Renderer[SquareCount];
     [SerializeField] private bool useFloorMaterialColors = true;
 
+    [Header("Unoccupied Squares")]
+    [SerializeField] private Color unoccupiedColor = new Color(0.22f, 0.22f, 0.22f, 1f);
+
     public event Action OnBallOutOfBounds;
+
+    private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+    private static readonly int ColorId = Shader.PropertyToID("_Color");
+    private readonly MaterialPropertyBlock[] originalSquareBlocks = new MaterialPropertyBlock[SquareCount];
+    private readonly bool[] squareGrayed = new bool[SquareCount];
+    private MaterialPropertyBlock grayBlock;
+    private GameStateManager subscribedState;
 
     private void Awake()
     {
@@ -47,6 +57,83 @@ public sealed class FoursquareCourt : MonoBehaviour
 
         Instance = this;
         ResolveReferences();
+    }
+
+    private void OnEnable()
+    {
+        BindOccupancyState();
+    }
+
+    private void Update()
+    {
+        if (!ReferenceEquals(subscribedState, GameStateManager.Instance))
+            BindOccupancyState();
+    }
+
+    private void OnDisable()
+    {
+        if (subscribedState != null)
+            subscribedState.OnSquareOccupancyChanged -= RefreshOccupancyColors;
+        subscribedState = null;
+        for (int i = 0; i < SquareCount; i++)
+            RestoreSquareColor(i);
+    }
+
+    private void BindOccupancyState()
+    {
+        if (subscribedState != null)
+            subscribedState.OnSquareOccupancyChanged -= RefreshOccupancyColors;
+        subscribedState = GameStateManager.Instance;
+        if (subscribedState != null)
+            subscribedState.OnSquareOccupancyChanged += RefreshOccupancyColors;
+        RefreshOccupancyColors();
+    }
+
+    private void RefreshOccupancyColors()
+    {
+        if (squareRenderers == null)
+            return;
+
+        int occupiedMask = subscribedState != null ? subscribedState.OccupiedSquareMask : 0;
+        for (int i = 0; i < SquareCount && i < squareRenderers.Length; i++)
+        {
+            Renderer floorRenderer = squareRenderers[i];
+            bool gray = (occupiedMask & (1 << i)) == 0;
+            if (floorRenderer == null || squareGrayed[i] == gray)
+                continue;
+
+            if (!gray)
+            {
+                RestoreSquareColor(i);
+                continue;
+            }
+
+            if (originalSquareBlocks[i] == null)
+                originalSquareBlocks[i] = new MaterialPropertyBlock();
+            floorRenderer.GetPropertyBlock(originalSquareBlocks[i]);
+            if (grayBlock == null)
+                grayBlock = new MaterialPropertyBlock();
+            floorRenderer.GetPropertyBlock(grayBlock);
+            grayBlock.SetColor(BaseColorId, unoccupiedColor);
+            grayBlock.SetColor(ColorId, unoccupiedColor);
+            floorRenderer.SetPropertyBlock(grayBlock);
+            squareGrayed[i] = true;
+        }
+    }
+
+    private void RestoreSquareColor(int squareIndex)
+    {
+        if (!squareGrayed[squareIndex] || squareRenderers == null ||
+            squareIndex >= squareRenderers.Length)
+            return;
+
+        Renderer floorRenderer = squareRenderers[squareIndex];
+        if (floorRenderer != null)
+        {
+            MaterialPropertyBlock original = originalSquareBlocks[squareIndex];
+            floorRenderer.SetPropertyBlock(original == null || original.isEmpty ? null : original);
+        }
+        squareGrayed[squareIndex] = false;
     }
 
     private void OnDestroy()
