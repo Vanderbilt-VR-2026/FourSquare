@@ -7,6 +7,93 @@ using UnityEngine;
 
 public sealed class CourtGameplayTests
 {
+    [Test]
+    public void GuidedHitLimitsSteepLaunchWhileStillReachingTarget()
+    {
+        Vector3 origin = new Vector3(0f, 1.2f, 0f);
+        Vector3 target = new Vector3(0.1f, 0.02f, 0f);
+        Assert.That(BallPhysicsTuning.TryCalculateGuidedHit(origin, target, Vector3.right, 4f,
+            0.45f, 7.5f, 0.2f, 10f, 0.6f, new Vector3(0f, -9.81f, 0f), 1f, 1f,
+            false, out Vector3 velocity, out _), Is.True);
+        Assert.That(velocity.y, Is.LessThanOrEqualTo(5.001f));
+        Assert.That(velocity.y, Is.LessThanOrEqualTo(velocity.x * 2.747477f + 0.001f));
+        float flightTime = target.x / velocity.x;
+        Assert.That(origin.y + velocity.y * flightTime - 4.905f * flightTime * flightTime,
+            Is.EqualTo(target.y).Within(0.001f));
+    }
+
+    [Test]
+    public void StrikeValidationRejectsInvalidInputsAndBoundsSpeed()
+    {
+        Vector3 direction = new Vector3(2f, 100f, 0f);
+        float speed = 100f;
+        Assert.That(BallPhysicsTuning.TryNormalizeStrike(Vector3.zero, ref direction, ref speed), Is.True);
+        Assert.That(direction, Is.EqualTo(Vector3.right));
+        Assert.That(speed, Is.EqualTo(8f));
+        direction = new Vector3(float.NaN, 0f, 1f);
+        Assert.That(BallPhysicsTuning.TryNormalizeStrike(Vector3.zero, ref direction, ref speed), Is.False);
+        Vector3 wild = BallPhysicsTuning.LimitWildLaunch(new Vector3(0.1f, 100f, 0f));
+        Assert.That(wild.y, Is.LessThanOrEqualTo(wild.x * 2.747477f + 0.001f));
+        Assert.That(wild.magnitude, Is.LessThanOrEqualTo(12f));
+        Assert.That(BallPhysicsTuning.TryCalculateGuidedHit(Vector3.zero, Vector3.up * 10f + Vector3.right,
+            Vector3.right, 4f, 0.45f, 7.5f, 0.2f, 10f, 0.6f, new Vector3(0f, -9.81f, 0f),
+            1f, 1f, false, out _, out _), Is.False);
+    }
+
+    [Test]
+    public void ReconciliationCarriesVelocityWithoutUnboundedBounceCorrection()
+    {
+        Vector3 carried = Vector3.down * 0.24f;
+        Vector3 authority = Vector3.up * 0.01f;
+        Vector3 next = BallPhysicsTuning.ReconcileVisualPosition(Vector3.up, Vector3.zero,
+            authority, 0.02f, carriedDelta: carried, bounceBlend: 1f, correctionWeight: 0f);
+        Assert.That(next.y, Is.EqualTo(1f + authority.y + carried.y).Within(0.0001f));
+        next = BallPhysicsTuning.ReconcileVisualPosition(Vector3.up, Vector3.zero,
+            authority, 0.02f, carriedDelta: carried, bounceBlend: 1f);
+        Assert.That(Mathf.Abs(next.y - (1f + authority.y + carried.y)), Is.LessThanOrEqualTo(0.1201f));
+    }
+
+    [Test]
+    public void ReconciliationDoesNotReverseSlowAuthoritativeMotion()
+    {
+        Vector3 visual = Vector3.right;
+        Vector3 next = BallPhysicsTuning.ReconcileVisualPosition(visual, Vector3.zero,
+            Vector3.right * 0.001f, 0.02f);
+        Assert.That(next.x, Is.GreaterThanOrEqualTo(visual.x));
+    }
+
+    [Test]
+    public void MatchingServeReconcilesInsteadOfSnappingPrediction()
+    {
+        GameObject root = new GameObject("Test network ball");
+        root.SetActive(false);
+        GameObject visual = new GameObject("BallVisual");
+        visual.transform.SetParent(root.transform, false);
+        try
+        {
+            NetworkBallController controller = root.AddComponent<NetworkBallController>();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            System.Type type = typeof(NetworkBallController);
+            type.GetField("ballVisual", flags).SetValue(controller, visual.transform);
+            type.GetField("hasRenderedEventState", flags).SetValue(controller, true);
+            type.GetField("hasPredictionHitRevision", flags).SetValue(controller, true);
+            type.GetField("predictionHitRevision", flags).SetValue(controller, 1);
+            type.GetField("predictedHitSequence", flags).SetValue(controller, 2);
+            type.GetField("predictingVisual", flags).SetValue(controller, true);
+            type.GetField("independentVisualPosition", flags).SetValue(controller, Vector3.right);
+            PlayerRef local = PlayerRef.FromIndex(0);
+
+            type.GetMethod("ProcessRenderedBallEvents", flags).Invoke(controller,
+                new object[] { 2, local, 2, local, 1, 0 });
+            Assert.That(type.GetField("reconcilingVisual", flags).GetValue(controller), Is.EqualTo(true));
+            Assert.That(visual.transform.position, Is.EqualTo(Vector3.right));
+        }
+        finally
+        {
+            Object.DestroyImmediate(root);
+        }
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public void SharedGuidedHitPreservesExistingLaunchMath(bool physicalHand)

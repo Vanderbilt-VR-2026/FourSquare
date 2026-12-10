@@ -55,6 +55,7 @@ public class BallHandMarker : MonoBehaviour
     private bool visualVisible = false;
     private bool trackingActive = true;
     private bool hasValidVisual;
+    private bool invalidTrackingSample;
 
     public void SetPlayerRole(SquareRole role)
     {
@@ -274,6 +275,16 @@ public class BallHandMarker : MonoBehaviour
         lastUpdatePosition = transform.position;
         lastUpdateTime = Time.time;
 
+        if (!BallPhysicsTuning.IsFinite(instantVelocity) || float.IsNaN(maximumTrackingSpeed) ||
+            float.IsInfinity(maximumTrackingSpeed) || maximumTrackingSpeed <= 0f)
+        {
+            if (!invalidTrackingSample)
+                Debug.LogWarning("Discarding invalid hand tracking velocity or speed limit.", this);
+            invalidTrackingSample = true;
+            ResetVelocityHistory();
+            return;
+        }
+        invalidTrackingSample = false;
         if (dt > 0.1f || instantVelocity.magnitude > maximumTrackingSpeed * 2f)
         {
             ResetVelocityHistory();

@@ -146,6 +146,9 @@ public class NetworkBallController : NetworkBehaviour
     private const float ReconciliationPositionTolerance = 0.002f;
     private const float BounceReconciliationDuration = 0.25f;
     private const float BounceApproachClearance = 0.2f;
+    private const float ReconciliationVelocityHandoff = 0.12f;
+    private const float ReconciliationBlendTime = 0.1f;
+    private const float MaximumHandoffVelocity = 12f;
     private int nextHitSequence;
     private int predictedHitSequence;
     private bool predictingVisual;
@@ -156,10 +159,18 @@ public class NetworkBallController : NetworkBehaviour
     private float predictionStartedRealtime;
     private Vector3 predictionOrigin;
     private Vector3 predictionVelocity;
+    private Vector3 predictedVisualVelocity;
     private Vector3 predictionGravity;
     private float predictionFlightLimit;
     private Vector3 independentVisualPosition;
     private Vector3 previousReconciliationAuthorityPosition;
+    private Vector3 reconciliationCarryVelocity;
+    private Vector3 renderedAuthorityVelocity;
+    private Vector3 lastRenderedAuthorityPosition;
+    private bool hasRenderedAuthorityPosition;
+    private float reconciliationStartedAt;
+    private int reconciliationStartedFrame;
+    private float bounceReconciliationBlend;
     private float previousAuthorityVerticalDelta;
     private float bounceReconciliationUntil;
     private bool hasRenderedEventState;
@@ -1349,6 +1360,7 @@ public class NetworkBallController : NetworkBehaviour
 
     private void LateUpdate()
     {
+        TrackRenderedAuthorityMotion();
         UpdateRenderedBallEvents();
         ExpireLocalHandHits();
         SweepLocalHands();
@@ -1607,6 +1619,11 @@ public class NetworkBallController : NetworkBehaviour
 
     public void RequestHit(Vector3 strikeOrigin, Vector3 strikeDirection, float strikeSpeed, int launchingSquare)
     {
+        if (!BallPhysicsTuning.TryNormalizeStrike(strikeOrigin, ref strikeDirection, ref strikeSpeed))
+        {
+            Debug.LogWarning("Cannot request a ball hit with invalid strike data.", this);
+            return;
+        }
         SquareRole hitterRole = GetLocalPlayerRole(launchingSquare);
         if (HasGameplayAuthority)
         {
@@ -1634,6 +1651,12 @@ public class NetworkBallController : NetworkBehaviour
     {
         nextHitSequence = nextHitSequence == int.MaxValue ? 1 : nextHitSequence + 1;
         int sequence = nextHitSequence;
+        if (!BallPhysicsTuning.TryNormalizeStrike(origin, ref direction, ref speed))
+        {
+            Debug.LogWarning("Cannot predict a ball hit with invalid strike data.", this);
+            BeginVisualReconciliation();
+            return sequence;
+        }
         if (courtTargetManager == null)
             courtTargetManager = FindFirstObjectByType<CourtTargetManager>();
         if (ballVisual == null || courtTargetManager == null)
@@ -1643,6 +1666,15 @@ public class NetworkBallController : NetworkBehaviour
             return sequence;
         }
 
+        Vector3 visualOrigin = predictingVisual || reconcilingVisual
+            ? independentVisualPosition : ballVisual.position;
+        if (!BallPhysicsTuning.IsFinite(visualOrigin))
+        {
+            Debug.LogWarning("Cannot predict a ball hit from an invalid visual position.", this);
+            BeginVisualReconciliation();
+            return sequence;
+        }
+        origin = visualOrigin;
         FoursquareGameManager manager = FoursquareGameManager.Instance;
         bool isReturn = AreRulesActive() && manager.CurrentState == FoursquareGameState.Playing;
         if (isReturn)
@@ -1679,8 +1711,6 @@ public class NetworkBallController : NetworkBehaviour
         }
 
         float flightLimit = PredictionTimeout;
-        Vector3 visualOrigin = predictingVisual || reconcilingVisual
-            ? independentVisualPosition : ballVisual.position;
         if (found && visualOrigin.y > selection.position.y + GetBallRadius())
         {
             float height = visualOrigin.y - selection.position.y - GetBallRadius();
@@ -1703,6 +1733,7 @@ public class NetworkBallController : NetworkBehaviour
         predictionOrigin = visualOrigin;
         independentVisualPosition = visualOrigin;
         predictionVelocity = velocity;
+        predictedVisualVelocity = velocity * Time.timeScale;
         predictionGravity = Physics.gravity * (gravityScale * flightMultiplier * flightMultiplier);
         predictionFlightLimit = flightLimit;
         predictionStartedAt = Time.time;
@@ -1720,12 +1751,11 @@ public class NetworkBallController : NetworkBehaviour
 
         if (predictingVisual)
         {
-            float flightTime = Mathf.Min(Time.time - predictionStartedAt, predictionFlightLimit);
-            independentVisualPosition = predictionOrigin + predictionVelocity * flightTime +
-                0.5f * predictionGravity * flightTime * flightTime;
-            ballVisual.position = independentVisualPosition;
+            if (predictionFlightLimit > 0f)
+                AdvanceVisualPrediction();
 
             if (HasGameplayAuthority || Time.unscaledTime - predictionStartedRealtime >= PredictionTimeout ||
+                Time.time - predictionStartedAt >= predictionFlightLimit ||
                 (predictionAccepted && HasRenderedAcceptedHit()))
                 BeginVisualReconciliation();
         }
@@ -1742,14 +1772,28 @@ public class NetworkBallController : NetworkBehaviour
             if (nearFloor && (verticalDelta < -0.0001f ||
                 (verticalDelta > 0.0001f && previousAuthorityVerticalDelta < -0.0001f)))
                 bounceReconciliationUntil = Time.unscaledTime + BounceReconciliationDuration;
+            float deltaTime = Time.unscaledDeltaTime;
+            bounceReconciliationBlend = Mathf.MoveTowards(bounceReconciliationBlend,
+                Time.unscaledTime < bounceReconciliationUntil ? 1f : 0f, deltaTime / ReconciliationBlendTime);
+            Vector3 carriedDelta = Vector3.zero;
+            if (Time.frameCount != reconciliationStartedFrame)
+            {
+                float decay = Mathf.Exp(-deltaTime / ReconciliationVelocityHandoff);
+                carriedDelta = reconciliationCarryVelocity * (ReconciliationVelocityHandoff * (1f - decay));
+                reconciliationCarryVelocity *= decay;
+            }
+            float correctionWeight = Mathf.Clamp01(
+                (Time.unscaledTime - reconciliationStartedAt) / ReconciliationBlendTime);
             independentVisualPosition = BallPhysicsTuning.ReconcileVisualPosition(
                 independentVisualPosition, previousReconciliationAuthorityPosition, authorityPosition,
-                Time.unscaledDeltaTime, Time.unscaledTime < bounceReconciliationUntil);
+                deltaTime, carriedDelta: carriedDelta, bounceBlend: bounceReconciliationBlend,
+                correctionWeight: correctionWeight);
             previousReconciliationAuthorityPosition = authorityPosition;
             previousAuthorityVerticalDelta = verticalDelta;
             ballVisual.position = independentVisualPosition;
             if ((independentVisualPosition - authorityPosition).sqrMagnitude <=
-                ReconciliationPositionTolerance * ReconciliationPositionTolerance)
+                ReconciliationPositionTolerance * ReconciliationPositionTolerance &&
+                reconciliationCarryVelocity.sqrMagnitude < 0.01f)
             {
                 ballVisual.localPosition = ballVisualRestPosition;
                 reconcilingVisual = false;
@@ -1757,17 +1801,51 @@ public class NetworkBallController : NetworkBehaviour
         }
     }
 
+    private void AdvanceVisualPrediction()
+    {
+        float flightTime = Mathf.Clamp(Time.time - predictionStartedAt, 0f, predictionFlightLimit);
+        independentVisualPosition = predictionOrigin + predictionVelocity * flightTime +
+            0.5f * predictionGravity * flightTime * flightTime;
+        predictedVisualVelocity = (predictionVelocity + predictionGravity * flightTime) * Time.timeScale;
+        ballVisual.position = independentVisualPosition;
+    }
+
+    private void TrackRenderedAuthorityMotion()
+    {
+        if (ballVisual == null)
+            return;
+        Vector3 position = transform.TransformPoint(ballVisualRestPosition);
+        float deltaTime = Time.unscaledDeltaTime;
+        if (hasRenderedAuthorityPosition && deltaTime > 0f)
+        {
+            Vector3 delta = position - lastRenderedAuthorityPosition;
+            Vector3 velocity = delta.sqrMagnitude > 9f ? Vector3.zero : delta / deltaTime;
+            renderedAuthorityVelocity = Vector3.Lerp(renderedAuthorityVelocity, velocity,
+                1f - Mathf.Exp(-deltaTime / 0.06f));
+        }
+        lastRenderedAuthorityPosition = position;
+        hasRenderedAuthorityPosition = true;
+    }
+
     private void BeginVisualReconciliation()
     {
         if (!predictingVisual || ballVisual == null)
             return;
 
+        if (predictionFlightLimit > 0f)
+            AdvanceVisualPrediction();
         previousReconciliationAuthorityPosition = transform.TransformPoint(ballVisualRestPosition);
+        // Fade only the predicted velocity relative to the rendered authority motion.
+        reconciliationCarryVelocity = Vector3.ClampMagnitude(
+            predictedVisualVelocity - renderedAuthorityVelocity, MaximumHandoffVelocity);
+        reconciliationStartedAt = Time.unscaledTime;
+        reconciliationStartedFrame = Time.frameCount;
         previousAuthorityVerticalDelta = 0f;
         ballVisual.position = independentVisualPosition;
         predictingVisual = false;
         reconcilingVisual = true;
         bounceReconciliationUntil = 0f;
+        bounceReconciliationBlend = 0f;
         displayedNetworkTarget = false;
         reconcileTargetIndicator = true;
     }
@@ -1914,12 +1992,16 @@ public class NetworkBallController : NetworkBehaviour
             hasPredictionHitRevision = true;
         }
 
-        if (transitionRevision != renderedTransitionRevision)
-            SnapVisualToAuthority();
-
         bool newerHit = predictingVisual && hasPredictionHitRevision &&
             unchecked(hitRevision - predictionHitRevision) > 0;
         bool matchingHit = newerHit && hitPlayer == localPlayer && hitSequence == predictedHitSequence;
+        if (transitionRevision != renderedTransitionRevision)
+        {
+            if (matchingHit)
+                BeginVisualReconciliation();
+            else
+                SnapVisualToAuthority();
+        }
         if (newerHit && !matchingHit)
         {
             ResolveLocalHandHit(predictedHitSequence, false);
@@ -1947,6 +2029,10 @@ public class NetworkBallController : NetworkBehaviour
         reconcilingVisual = false;
         predictionAccepted = false;
         bounceReconciliationUntil = 0f;
+        bounceReconciliationBlend = 0f;
+        reconciliationCarryVelocity = Vector3.zero;
+        hasRenderedAuthorityPosition = false;
+        renderedAuthorityVelocity = Vector3.zero;
         if (ballVisual != null)
         {
             ballVisual.localPosition = ballVisualRestPosition;
@@ -1989,6 +2075,23 @@ public class NetworkBallController : NetworkBehaviour
             return false;
         }
 
+        if (ballRigidbody == null)
+        {
+            Debug.LogError("NetworkBallController requires a Rigidbody to launch the ball.", this);
+            return false;
+        }
+        if (!BallPhysicsTuning.TryNormalizeStrike(strikeOrigin, ref strikeDirection, ref strikeSpeed))
+        {
+            Debug.LogWarning("Cannot launch a ball with invalid strike data.", this);
+            return false;
+        }
+        strikeOrigin = ballRigidbody.position;
+        if (!BallPhysicsTuning.IsFinite(strikeOrigin))
+        {
+            Debug.LogWarning("Cannot launch a ball from an invalid Rigidbody position.", this);
+            return false;
+        }
+
         FoursquareGameManager gameManager = FoursquareGameManager.Instance;
         bool rulesActive = AreRulesActive();
 
@@ -2025,11 +2128,8 @@ public class NetworkBallController : NetworkBehaviour
         }
 
         bool isReturn = rulesActive && gameManager.CurrentState == FoursquareGameState.Playing;
-        if (isReturn && ballRigidbody != null)
-        {
-            strikeOrigin = ballRigidbody.position;
+        if (isReturn)
             launchingSquare = (int)hitterRole - 1;
-        }
         int targetMask = isReturn ? gameManager.GetReturnTargetMask() : 15;
         CourtTargetManager.TargetSelection selection;
         bool targetFound = courtTargetManager.TryGetTarget(
@@ -2044,11 +2144,11 @@ public class NetworkBallController : NetworkBehaviour
         }
         Vector3 launchVelocity = Vector3.zero;
         Vector3 spin = Vector3.zero;
-        if (targetFound && (ballRigidbody == null ||
+        if (targetFound &&
             !BallPhysicsTuning.TryCalculateGuidedHit(strikeOrigin, selection.position, strikeDirection, strikeSpeed,
                 courtTargetManager.MinimumSwingSpeed, courtTargetManager.MaximumSwingSpeed,
                 minimumFlightTime, maximumFlightTime, arcApexHeight, Physics.gravity, gravityScale, flightMultiplier,
-                isPhysicalHandStrike, out launchVelocity, out spin)))
+                isPhysicalHandStrike, out launchVelocity, out spin))
         {
             Debug.LogError("Cannot calculate a ballistic arc; check Rigidbody, gravity, target and flight settings.", this);
             return false;
@@ -2233,8 +2333,19 @@ public class NetworkBallController : NetworkBehaviour
             return;
 
         Vector3 handVel = swept ? hand.SweepVelocity : hand.Velocity;
+        if (!BallPhysicsTuning.IsFinite(handVel) || !BallPhysicsTuning.IsFinite(handPosition) ||
+            !BallPhysicsTuning.IsFinite(ballPosition) || !BallPhysicsTuning.IsFinite(transform.position))
+        {
+            Debug.LogWarning("Ignoring a hand hit with invalid tracking data.", hand);
+            return;
+        }
         float handSpeed = handVel.magnitude;
         Vector3 toBall = ballPosition - handPosition;
+        if (!BallPhysicsTuning.IsFinite(toBall))
+        {
+            Debug.LogWarning("Ignoring a hand hit with an invalid contact offset.", hand);
+            return;
+        }
         if (swept && Vector3.Dot(handVel, toBall) <= 0f)
             toBall = previousSweepPosition - hand.PreviousPosition;
         float approachSpeed = toBall.sqrMagnitude > 0.0001f
@@ -2261,7 +2372,7 @@ public class NetworkBallController : NetworkBehaviour
         Vector3 handVelHorizontal = Vector3.ProjectOnPlane(handVel, Vector3.up);
         Vector3 handToBall = Vector3.ProjectOnPlane(toBall, Vector3.up);
         Vector3 contactNormal = other.ClosestPoint(transform.position) - transform.position;
-        if (contactNormal.sqrMagnitude < 0.0001f)
+        if (!BallPhysicsTuning.IsFinite(contactNormal) || contactNormal.sqrMagnitude < 0.0001f)
             contactNormal = -toBall;
         if (contactNormal.sqrMagnitude < 0.0001f)
             contactNormal = Vector3.up;
@@ -2279,6 +2390,11 @@ public class NetworkBallController : NetworkBehaviour
         }
 
         float strikeSpeed = handSpeed;
+        if (!BallPhysicsTuning.TryNormalizeStrike(ballPosition, ref strikeDirection, ref strikeSpeed))
+        {
+            Debug.LogWarning("Ignoring a hand hit with invalid strike data.", hand);
+            return;
+        }
 
         if (courtTargetManager == null)
             courtTargetManager = FindFirstObjectByType<CourtTargetManager>();
@@ -2685,6 +2801,12 @@ public class NetworkBallController : NetworkBehaviour
     public void LaunchOutOfBounds(Vector3 strikeVelocity)
     {
         if (ballRigidbody == null) return;
+        if (!BallPhysicsTuning.IsFinite(strikeVelocity) ||
+            float.IsInfinity(strikeVelocity.sqrMagnitude))
+        {
+            Debug.LogWarning("Cannot launch out of bounds with invalid velocity.", this);
+            return;
+        }
 
         EndPreServe();
         ballRigidbody.useGravity = true;
@@ -2693,7 +2815,7 @@ public class NetworkBallController : NetworkBehaviour
         ballRigidbody.constraints = RigidbodyConstraints.None;
         ballRigidbody.WakeUp();
 
-        ballRigidbody.linearVelocity = CalculateOutOfBoundsVelocity(strikeVelocity);
+        ballRigidbody.linearVelocity = CalculateOutOfBoundsVelocity(Vector3.ClampMagnitude(strikeVelocity, 12f));
 
         Debug.Log(
             $"[BallHitDebug] OUT OF BOUNDS HIT | strikeVelocity={strikeVelocity} | " +
@@ -2709,17 +2831,17 @@ public class NetworkBallController : NetworkBehaviour
         {
             Vector3 smashDir = impulse.normalized;
             if (smashDir.y < 0.2f) smashDir.y = 0.3f;
-            return smashDir.normalized * (impulse.magnitude * 1.3f);
+            return BallPhysicsTuning.LimitWildLaunch(smashDir.normalized * (impulse.magnitude * 1.3f));
         }
         if (impulse.magnitude < minTapSpeed)
         {
             Vector3 weakDir = impulse.sqrMagnitude > 0.01f ? impulse.normalized : Vector3.forward;
-            return weakDir * 0.9f + Vector3.up * 0.7f;
+            return BallPhysicsTuning.LimitWildLaunch(weakDir * 0.9f + Vector3.up * 0.7f);
         }
 
         Vector3 wildDir = impulse.normalized;
         if (wildDir.y < 0.3f) wildDir.y = 0.45f;
-        return wildDir.normalized * (impulse.magnitude * 1.15f);
+        return BallPhysicsTuning.LimitWildLaunch(wildDir.normalized * (impulse.magnitude * 1.15f));
     }
 
     private void LaunchAt(Vector3 target, Vector3 origin, float strikeSpeed, Vector3 launchVelocity,
