@@ -214,6 +214,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
     private Renderer squareHeadRenderer;
     private Material squareHeadMaterial;
     private int lastAppliedRole = int.MinValue;
+    private GameStateManager registeredStateManager;
     private bool cityLobbyDisplayInitializationStarted;
     private bool cityLobbyDisplayCreated;
     private bool hapticWarningLogged;
@@ -1052,6 +1053,7 @@ public class FourSquareFusionPlayer : NetworkBehaviour
 
     public override void Spawned()
     {
+        registeredStateManager = null;
         EnsureRigBuilt();
 
         if (!HasPlayerAuthority)
@@ -1081,7 +1083,8 @@ public class FourSquareFusionPlayer : NetworkBehaviour
             cityLobbyDisplayInitializationStarted = true;
             StartCoroutine(InitializeCityLobbyDisplayWhenReady());
         }
-        GameStateManager.Instance?.RegisterNetworkPlayer(this);
+        registeredStateManager = GameStateManager.Instance;
+        registeredStateManager?.RegisterNetworkPlayer(this);
         lastRootPosition = transform.position;
         if (stickmanTransform != null)
         {
@@ -1153,6 +1156,11 @@ public class FourSquareFusionPlayer : NetworkBehaviour
             return;
         }
 
+        if (HasPlayerAuthority && !ReferenceEquals(registeredStateManager, GameStateManager.Instance))
+        {
+            registeredStateManager = GameStateManager.Instance;
+            registeredStateManager?.RegisterNetworkPlayer(this);
+        }
         UpdateHandRoles();
         ApplyAvatarColor();
 

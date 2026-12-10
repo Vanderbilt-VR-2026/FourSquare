@@ -18,6 +18,7 @@ public class GameStateManager : MonoBehaviour
     public event Action<SquareRole> OnBallBouncedInSquare;                             // (SquareRole hit)
     public event Action<SquareRole> OnPlayerEliminated;                                // (Eliminated SquareRole)
     public event Action OnGameStarted;
+    public event Action OnSquareOccupancyChanged;
 
     [Header("Runtime State (Ephemerals)")]
     [SerializeField] private GameObject currentBallCarrier;
@@ -39,6 +40,7 @@ public class GameStateManager : MonoBehaviour
     // Fast lookup for the 4 active roles
     private Dictionary<SquareRole, FourSquarePlayer> activePlayers = new Dictionary<SquareRole, FourSquarePlayer>();
     private readonly Dictionary<string, FourSquareFusionPlayer> networkPlayers = new Dictionary<string, FourSquareFusionPlayer>();
+    private int occupiedSquareMask;
 
     // Getters
     public GameObject CurrentBallCarrier => currentBallCarrier;
@@ -49,6 +51,7 @@ public class GameStateManager : MonoBehaviour
     public Transform BallSpawnPoint => ballSpawnPoint;
     public IReadOnlyList<FourSquarePlayer> Players => playerList;
     public GameObject BallPrefab => ballPrefab;
+    public int OccupiedSquareMask => occupiedSquareMask;
 
     private void Awake()
     {
@@ -583,9 +586,20 @@ public class GameStateManager : MonoBehaviour
     private void InitializeDictionary()
     {
         activePlayers.Clear();
+        int nextOccupiedSquareMask = 0;
         foreach (var player in playerList)
         {
+            if (player == null)
+                continue;
             activePlayers[player.currentRole] = player;
+            if (player.currentRole >= SquareRole.Peasant && player.currentRole <= SquareRole.King)
+                nextOccupiedSquareMask |= 1 << ((int)player.currentRole - 1);
+        }
+
+        if (occupiedSquareMask != nextOccupiedSquareMask)
+        {
+            occupiedSquareMask = nextOccupiedSquareMask;
+            OnSquareOccupancyChanged?.Invoke();
         }
     }
 
