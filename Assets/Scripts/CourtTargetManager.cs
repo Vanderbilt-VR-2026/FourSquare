@@ -41,6 +41,10 @@ public class CourtTargetManager : MonoBehaviour
     private Renderer targetIndicatorRenderer;
     private TextMesh feedbackTextMesh;
     private float indicatorHideTime;
+    private Vector3 indicatorMoveFrom;
+    private Vector3 indicatorMoveTo;
+    private float indicatorMoveStart;
+    private float indicatorMoveDuration;
 
     public float MinimumSwingSpeed => minimumSwingSpeed;
     public float MaximumSwingSpeed => maximumSwingSpeed;
@@ -117,6 +121,14 @@ public class CourtTargetManager : MonoBehaviour
     {
         if (targetIndicatorObject != null && targetIndicatorObject.activeSelf)
         {
+            if (indicatorMoveDuration > 0f)
+            {
+                float progress = Mathf.Clamp01((Time.unscaledTime - indicatorMoveStart) / indicatorMoveDuration);
+                targetIndicatorObject.transform.position = Vector3.Lerp(indicatorMoveFrom, indicatorMoveTo,
+                    Mathf.SmoothStep(0f, 1f, progress));
+                if (progress >= 1f)
+                    indicatorMoveDuration = 0f;
+            }
             if (Time.time > indicatorHideTime)
             {
                 targetIndicatorObject.SetActive(false);
@@ -302,9 +314,19 @@ public class CourtTargetManager : MonoBehaviour
         float minSpeed, float maxSpeed, float minFlightTime, float maxFlightTime, out Vector3 velocity,
         float arcApexHeight = 0.75f, float gravityScale = 1f, float flightMultiplier = 1f)
     {
+        return TryCalculateLaunchVelocityForGravity(origin, target, minSpeed, maxSpeed,
+            minFlightTime, maxFlightTime, arcApexHeight,
+            -Physics.gravity.y * gravityScale * flightMultiplier * flightMultiplier,
+            gravityScale, flightMultiplier, out velocity);
+    }
+
+    public static bool TryCalculateLaunchVelocityForGravity(Vector3 origin, Vector3 target,
+        float minSpeed, float maxSpeed, float minFlightTime, float maxFlightTime,
+        float arcApexHeight, float gravity, float gravityScale, float flightMultiplier,
+        out Vector3 velocity)
+    {
         velocity = Vector3.zero;
         Vector3 horizontalDelta = Vector3.ProjectOnPlane(target - origin, Vector3.up);
-        float gravity = -Physics.gravity.y * gravityScale * flightMultiplier * flightMultiplier;
         if (gravity < 0.0001f || horizontalDelta.sqrMagnitude < 0.00000001f ||
             minFlightTime <= 0f || maxFlightTime < minFlightTime || maxSpeed <= minSpeed ||
             arcApexHeight < 0f || gravityScale <= 0f || flightMultiplier <= 0f)
@@ -439,13 +461,25 @@ public class CourtTargetManager : MonoBehaviour
     }
 
     public void ShowTargetIndicator(Vector3 targetPos, int square, int col, int row, float speed,
-        float duration = 3f)
+        float duration = 3f, float moveDuration = 0f)
     {
         if (showTargetIndicator && targetIndicatorObject == null)
             CreateTargetIndicator();
         if (targetIndicatorObject != null)
         {
-            targetIndicatorObject.transform.position = new Vector3(targetPos.x, targetPos.y + 0.015f, targetPos.z);
+            Vector3 position = new Vector3(targetPos.x, targetPos.y + 0.015f, targetPos.z);
+            if (moveDuration > 0f && targetIndicatorObject.activeSelf)
+            {
+                indicatorMoveFrom = targetIndicatorObject.transform.position;
+                indicatorMoveTo = position;
+                indicatorMoveStart = Time.unscaledTime;
+                indicatorMoveDuration = moveDuration;
+            }
+            else
+            {
+                indicatorMoveDuration = 0f;
+                targetIndicatorObject.transform.position = position;
+            }
             targetIndicatorObject.SetActive(true);
             indicatorHideTime = Time.time + duration;
         }
@@ -458,6 +492,7 @@ public class CourtTargetManager : MonoBehaviour
 
     public void HideTargetIndicator()
     {
+        indicatorMoveDuration = 0f;
         if (targetIndicatorObject != null)
             targetIndicatorObject.SetActive(false);
     }

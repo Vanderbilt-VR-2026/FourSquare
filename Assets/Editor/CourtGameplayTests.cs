@@ -6,6 +6,97 @@ using UnityEngine;
 
 public sealed class CourtGameplayTests
 {
+    [TestCase(false)]
+    [TestCase(true)]
+    public void SharedGuidedHitPreservesExistingLaunchMath(bool physicalHand)
+    {
+        Vector3 origin = new Vector3(0f, 1.2f, 0f);
+        Vector3 target = new Vector3(2f, 0.02f, 3f);
+        Vector3 direction = new Vector3(1f, 0f, 1f);
+        const float speed = 4f;
+        bool expectedSuccess = CourtTargetManager.TryCalculateLaunchVelocity(origin, target, speed,
+            0.45f, 7.5f, 0.2f, 10f, out Vector3 expected, 0.6f, 1f, 1f);
+        Vector3 expectedSpin = Vector3.zero;
+        if (physicalHand)
+            expected = BallPhysicsTuning.BlendSwingVelocity(expected, direction, speed, out expectedSpin);
+
+        bool success = BallPhysicsTuning.TryCalculateGuidedHit(origin, target, direction, speed,
+            0.45f, 7.5f, 0.2f, 10f, 0.6f, Physics.gravity, 1f, 1f, physicalHand,
+            out Vector3 actual, out Vector3 spin);
+
+        Assert.That(expectedSuccess, Is.True);
+        Assert.That(success, Is.True);
+        Assert.That(Vector3.Distance(actual, expected), Is.LessThan(0.0001f));
+        Assert.That(Vector3.Distance(spin, expectedSpin), Is.LessThan(0.0001f));
+    }
+
+    [Test]
+    public void SharedGuidedHitRejectsZeroGravity()
+    {
+        Assert.That(BallPhysicsTuning.TryCalculateGuidedHit(Vector3.zero, Vector3.forward,
+            Vector3.forward, 2f, 0.45f, 7.5f, 0.2f, 10f, 0.6f, Vector3.zero, 1f, 1f,
+            true, out _, out _), Is.False);
+    }
+
+    [Test]
+    public void ReconciliationStartsAtLastIndependentVisualPosition()
+    {
+        GameObject root = new GameObject("Test network ball");
+        root.SetActive(false);
+        GameObject visual = new GameObject("BallVisual");
+        visual.transform.SetParent(root.transform, false);
+        try
+        {
+            NetworkBallController controller = root.AddComponent<NetworkBallController>();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(NetworkBallController).GetField("ballVisual", flags).SetValue(controller, visual.transform);
+            typeof(NetworkBallController).GetField("predictingVisual", flags).SetValue(controller, true);
+            typeof(NetworkBallController).GetField("independentVisualPosition", flags)
+                .SetValue(controller, new Vector3(2f, 0f, 0f));
+            root.transform.position = new Vector3(10f, 0f, 0f);
+
+            typeof(NetworkBallController).GetMethod("BeginVisualReconciliation", flags).Invoke(controller, null);
+            typeof(NetworkBallController).GetMethod("UpdateVisualPrediction", flags).Invoke(controller, null);
+
+            Assert.That(visual.transform.position.x, Is.EqualTo(2f).Within(0.01f));
+            typeof(NetworkBallController).GetField("reconciliationStartedAt", flags)
+                .SetValue(controller, Time.unscaledTime - 1f);
+            typeof(NetworkBallController).GetMethod("UpdateVisualPrediction", flags).Invoke(controller, null);
+            Assert.That(visual.transform.localPosition, Is.EqualTo(Vector3.zero));
+        }
+        finally
+        {
+            Object.DestroyImmediate(root);
+        }
+    }
+
+    [Test]
+    public void LandingIndicatorStartsCorrectionAtPredictedPosition()
+    {
+        GameObject court = new GameObject("Test target court");
+        GameObject indicator = new GameObject("Test indicator");
+        try
+        {
+            CourtTargetManager manager = court.AddComponent<CourtTargetManager>();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            typeof(CourtTargetManager).GetField("targetIndicatorObject", flags).SetValue(manager, indicator);
+            manager.ShowTargetIndicator(Vector3.zero, 0, 0, 0, 2f);
+            Vector3 predicted = indicator.transform.position;
+
+            manager.ShowTargetIndicator(Vector3.right, 1, 0, 0, 2f, 3f, 0.15f);
+            Assert.That(indicator.transform.position, Is.EqualTo(predicted));
+            typeof(CourtTargetManager).GetField("indicatorMoveStart", flags)
+                .SetValue(manager, Time.unscaledTime - 1f);
+            typeof(CourtTargetManager).GetMethod("Update", flags).Invoke(manager, null);
+            Assert.That(indicator.transform.position.x, Is.EqualTo(1f).Within(0.001f));
+        }
+        finally
+        {
+            Object.DestroyImmediate(indicator);
+            Object.DestroyImmediate(court);
+        }
+    }
+
     [TestCase(-1f, -1f)]
     [TestCase(-1f, 1f)]
     [TestCase(1f, -1f)]

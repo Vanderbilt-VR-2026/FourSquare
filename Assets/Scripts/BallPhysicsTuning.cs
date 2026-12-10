@@ -11,6 +11,24 @@ public static class BallPhysicsTuning
     private const float SwingTopspinPerMps = 0.8f;
     private const float SwingMaxSpin = 10f;
 
+    public static bool TryCalculateGuidedHit(
+        Vector3 origin, Vector3 target, Vector3 strikeDirection, float strikeSpeed,
+        float minSpeed, float maxSpeed, float minFlightTime, float maxFlightTime,
+        float apexHeight, Vector3 gravity, float gravityScale, float flightMultiplier, bool physicalHand,
+        out Vector3 velocity, out Vector3 spin)
+    {
+        spin = Vector3.zero;
+        if (!CourtTargetManager.TryCalculateLaunchVelocityForGravity(origin, target,
+                minSpeed, maxSpeed, minFlightTime, maxFlightTime, apexHeight,
+                -gravity.y * gravityScale * flightMultiplier * flightMultiplier,
+                gravityScale, flightMultiplier, out velocity))
+            return false;
+
+        if (physicalHand)
+            velocity = BlendSwingVelocity(velocity, strikeDirection, strikeSpeed, out spin);
+        return true;
+    }
+
     // Keeps the guided vertical arc (bounce height) and target, then lets the real swing
     // nudge horizontal direction/speed and add topspin so harder swings feel punchier.
     public static Vector3 BlendSwingVelocity(
